@@ -1,0 +1,259 @@
+"""Gap 的度量。**三层读数，三个口径，都报。**
+
+## 为什么必须报三个
+
+它们**不总是同向**，而不同向的时候正是报告里最值钱的一栏：
+
+- `acc_gap` = 老师答对而学生答错的比例。**只看答案**。
+- `kl_gap` = `E[KL(老师 ‖ 学生)]`。看**分布**。一个学生可以全答对而 KL 很高
+  （答案对，但信心与老师完全不是一回事）。
+- `hid_gap` = `1 − CKA(H_学生, H_老师)`。看**内部几何**。
+  一个学生可以在准确率与 KL 上都不错，但内部表征的**结构**与老师无关。
+
+只报 `acc_gap` 的项目会把「答案对了」当成「学到了」，而蒸馏的全部意义恰恰是
+「答案之外的那些东西」。
+
+## 两个刻意的口径选择
+
+1. **`hid_gap` 用 CKA，不用投影。** 学生的隐藏宽度是 6，老师是 24 ——
+   逐坐标比不了。CKA（Centered Kernel Alignment）
+   `‖XᵀY‖_F² / (‖XᵀX‖_F·‖YᵀY‖_F)` 是维度无关的，而且**不需要任何投影矩阵**。
+   用投影就得先决定「投到哪」，那个决定会污染结论。
+2. **`ProbeRow.hidden_distance` 用的是另一个口径**（固定随机投影下的逐样本距离），
+   因为逐样本的 CKA 没有定义。**两个口径必须分开列** —— 把逐样本的投影距离
+   平均一下当成 `hid_gap`，得到的数与 CKA 差得远，而且没人能解释为什么。
+   报告里这张表的名字叫「同一件事的两种口径」。
+
+## `student_vs_truth` 与 `teacher_vs_truth` 必须分开
+
+学生学的是**老师**，不是真值。所以：
+
+```
+学生 vs 真值  =  老师 vs 真值  ⊕  学生 vs 老师
+                 ↑ 学生无能为力      ↑ 这才是 Gap
+```
+
+把两项合成一个数报出去，就会得出「蒸馏没用」这种错误结论 ——
+当老师本身只有 85% 准确率时，学生的上界就是 85%。
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Mapping, Sequence
+
+from .model import MLP, log_softmax
+from .rng import Rng, digest_of
+from .schema import Example, GapMetrics, ProbeRow, StudentResult, World
+
+__all__ = [
+    "measure_gap",
+    "cka",
+    "per_region_accuracy",
+    "gap_delta",
+    "region_gap",
+    "weighted_gap",
+]
+
+
+def _argmax(xs: Sequence[float]) -> int:
+    best = 0
+    for i in range(1, len(xs)):
+        if xs[i] > xs[best]:
+            best = i
+    return best
+
+
+def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
+    """Centered Kernel Alignment。**维度无关，不需要投影。**
+
+    对 n 个样本、两套宽度不同的表征 `X (n×p)` / `Y (n×q)`：
+    先各自按列中心化，然后 `‖XᵀY‖_F² / (‖XᵀX‖_F·‖YᵀY‖_F)`。
+    取值 [0, 1]，1 表示两套表征的**样本间相似度结构**完全一致。
+    """
+    n = len(xs)
+    if n < 2:
+        return 0.0
+    p, q = len(xs[0]), len(ys[0])
+    mx = [math.fsum(row[k] for row in xs) / n for k in range(p)]
+    my = [math.fsum(row[k] for row in ys) / n for k in range(q)]
+    xc = [[row[k] - mx[k] for k in range(p)] for row in xs]
+    yc = [[row[k] - my[k] for k in range(q)] for row in ys]
+
+    def fro(mat: Sequence[Sequence[float]]) -> float:
+        return math.sqrt(math.fsum(v * v for row in mat for v in row))
+
+    gx = [[math.sumprod(xc[i], xc[j]) for j in range(n)] for i in range(n)]
+    gy = [[math.sumprod(yc[i], yc[j]) for j in range(n)] for i in range(n)]
+    # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
+    cross = math.fsum(gx[i][j] * gy[i][j] for i in range(n) for j in range(n))
+    nx, ny = fro(gx), fro(gy)
+    if nx <= 1e-15 or ny <= 1e-15:
+        return 0.0
+    return max(0.0, min(1.0, cross / (nx * ny)))
+
+
+def _unit(v: Sequence[float]) -> list[float]:
+    n = math.sqrt(math.fsum(x * x for x in v))
+    return list(v) if n <= 1e-12 else [x / n for x in v]
+
+
+def measure_gap(
+    *,
+    spec_id: str,
+    round_index: int,
+    teacher: MLP,
+    student: MLP,
+    world: World,
+    probe: Sequence[Example],
+    proj: Sequence[Sequence[float]] | None = None,
+) -> StudentResult:
+    """在**固定的探针集**上量 Gap。探针集与课程无关 —— 否则「Gap 下降」可能只是题变了。
+
+    `proj` 只用于 `ProbeRow.hidden_distance` 那一列（逐样本口径，见模块文档第 2 条）。
+    三种蒸馏**都要**报这一列，所以它不能依赖「这个 spec 恰好用了投影损失」：
+    不传就按 `(spec_id, 老师隐藏宽度)` 派生一个**固定**投影。
+    早先这里把 `proj` 写成必填，于是 output / logit 两个 spec 根本跑不起来 ——
+    而那正是「三层对比」表里的两行。
+    """
+    hs: list[list[float]] = []
+    hts: list[list[float]] = []
+    rows: list[ProbeRow] = []
+    kl_sum = 0.0
+    t_acc = 0
+    s_acc = 0
+    t_truth = 0
+    s_truth = 0
+    gap_hits = 0
+
+    if proj is None:
+        from .distill import projection_matrix
+
+        ht0 = teacher.forward(probe[0].x)[0]
+        hs0 = student.forward(probe[0].x)[0]
+        proj = projection_matrix(
+            len(hs0), len(ht0),
+            rng=Rng(digest_of({"kind": "probe_proj", "spec": spec_id})),
+        )
+
+    d_to = len(proj)
+
+    for e in probe:
+        ht, zt = teacher.forward(e.x)
+        hs_i, zs = student.forward(e.x)
+        hs.append(hs_i)
+        hts.append(ht)
+
+        t_pred = _argmax(zt)
+        s_pred = _argmax(zs)
+        t_ok = t_pred == e.y
+        s_ok = s_pred == e.y
+        t_acc += int(t_ok)
+        s_acc += int(s_ok)
+        t_truth += int(t_ok)
+        s_truth += int(s_ok)
+        if t_ok and not s_ok:
+            gap_hits += 1
+
+        lp = log_softmax(zt)
+        lq = log_softmax(zs)
+        kl = math.fsum(math.exp(a) * (a - b) for a, b in zip(lp, lq))
+        kl_sum += kl
+
+        us = _unit(hs_i)
+        ut = _unit(ht)
+        diff = [math.sumprod(proj[j], us) - ut[j] for j in range(d_to)]
+        rows.append(
+            ProbeRow(
+                example_id=e.id,
+                region=e.region,
+                y=e.y,
+                teacher_correct=t_ok,
+                student_correct=s_ok,
+                teacher_kl_student=kl,
+                hidden_distance=math.sqrt(math.fsum(v * v for v in diff)),
+            )
+        )
+
+    n = len(probe)
+    cka_val = cka(hs, hts)
+    gap = GapMetrics(
+        acc_gap=gap_hits / n,
+        kl_gap=kl_sum / n,
+        hid_gap=1.0 - cka_val,
+        student_acc=s_acc / n,
+        teacher_acc=t_acc / n,
+        student_vs_truth=(n - s_truth) / n,
+        teacher_vs_truth=(n - t_truth) / n,
+    )
+    return StudentResult(
+        spec_id=spec_id,
+        round_index=round_index,
+        gap=gap,
+        params_digest=student.digest(),
+        probe=tuple(rows),
+    )
+
+
+def per_region_accuracy(
+    result: StudentResult, world: World
+) -> dict[str, dict[str, float]]:
+    """按 region 拆开。诊断、归因、报告三处都要用同一个函数 —— 口径只能有一份。"""
+    out: dict[str, dict[str, float]] = {}
+    for r in world.regions:
+        rows = [p for p in result.probe if p.region == r.id]
+        if not rows:
+            out[r.id] = {"n": 0.0, "student_acc": 0.0, "teacher_acc": 0.0, "kl": 0.0}
+            continue
+        out[r.id] = {
+            "n": float(len(rows)),
+            "student_acc": math.fsum(1.0 for p in rows if p.student_correct) / len(rows),
+            "teacher_acc": math.fsum(1.0 for p in rows if p.teacher_correct) / len(rows),
+            "kl": math.fsum(p.teacher_kl_student for p in rows) / len(rows),
+            "acc_gap": math.fsum(
+                1.0 for p in rows if p.teacher_correct and not p.student_correct
+            )
+            / len(rows),
+        }
+    return out
+
+
+def region_gap(result: StudentResult, world: World) -> dict[str, float]:
+    """`acc_gap` 的逐 region 拆解。**这是「谁在贡献 Gap」的唯一口径。**"""
+    return {k: v["acc_gap"] for k, v in per_region_accuracy(result, world).items()}
+
+
+def weighted_gap(
+    result: StudentResult, world: World, weights: Mapping[str, float]
+) -> float:
+    """**按优先级加权的 Gap**：`Σ w_r·gap_r / Σ w_r`。
+
+    ## 为什么除了无权平均还要报这一个
+
+    无权平均隐含「五个 region 一样重要」。但 `loop.priority` 里写着的不就是这个
+    价值判断吗？如果优先级表说了算，那评价闭环好坏的口径也必须用它 ——
+    否则会出现「闭环按价值判断把预算花在最要命的失败类型上，而无权指标说它变差了」
+    这种自相矛盾的读数。
+
+    实测里这件事真的发生了：`random` 补题在**无权**口径下赢过 `failure`（1.20 vs 0.51），
+    因为随机恰好抽中「好补」的 region。两个口径都报，读者才能看见
+    「优先级表在为什么买单」。见 README 附录 B。
+    """
+    per = per_region_accuracy(result, world)
+    num = 0.0
+    den = 0.0
+    for rid, w in weights.items():
+        if rid not in per:
+            continue
+        num += float(w) * per[rid]["acc_gap"]
+        den += float(w)
+    return num / den if den > 1e-12 else 0.0
+
+
+def gap_delta(before: GapMetrics, after: GapMetrics) -> dict[str, float]:
+    return {
+        "acc_gap": before.acc_gap - after.acc_gap,
+        "kl_gap": before.kl_gap - after.kl_gap,
+        "hid_gap": before.hid_gap - after.hid_gap,
+        "student_acc": after.student_acc - before.student_acc,
+    }

@@ -1,0 +1,189 @@
+{
+  "acceptance": {
+    "max_gap_monotone_violations": 1,
+    "max_gap_over_matched_floor": 1.45,
+    "max_student_truth_over_floor": 1.6,
+    "min_active_over_static": 0.012,
+    "min_attributable_rounds": 6,
+    "min_gap_reduction": 0.02,
+    "min_probe_per_region": 8,
+    "min_random_over_failure_on_weak_signal": 0.05,
+    "min_signal_ordering_margin": 0.0005,
+    "min_targeted_improvement_share": 0.4
+  },
+  "control": {
+    "levels": [
+      "output",
+      "logit"
+    ],
+    "modes": [
+      "failure",
+      "round_robin",
+      "random"
+    ],
+    "random_seed_offset": 7717
+  },
+  "expectations": {
+    "active_loop_beats_static_expansion": true,
+    "diagnosis_drives_the_loop": true,
+    "failure_driven_curriculum_hurts_the_weakest_signal": true,
+    "gap_converges_monotonically": true,
+    "gap_has_a_capacity_floor": true,
+    "hardest_region_never_closes": true,
+    "hidden_distill_needs_relational_matching": true,
+    "logit_beats_output_at_equal_data": true,
+    "loop_approaches_the_matched_floor": true,
+    "more_rounds_always_help": true,
+    "noisy_region_gap_is_irreducible": true,
+    "output_distill_is_enough_for_clean_regions": true,
+    "richer_signal_closes_more_gap": true,
+    "richer_signal_helps_more_when_data_is_scarce": true,
+    "student_inherits_teacher_errors": true,
+    "targeted_region_improves_most": true,
+    "teacher_stays_frozen": true
+  },
+  "levels": [
+    {
+      "id": "output",
+      "label": "Output 蒸馏（硬标签）",
+      "loss": "ce_hard",
+      "note": "只要老师的最终答案。信息量最小，也最便宜（真实系统里只存一段文本）。",
+      "signal": "output",
+      "temperature": 1.0,
+      "weight_hidden": 0.0
+    },
+    {
+      "id": "logit",
+      "label": "Logit 蒸馏（软标签）",
+      "loss": "kl_soft",
+      "note": "要老师的整个分布。多出来的是**类间相似度**这种暗知识。",
+      "signal": "logit",
+      "temperature": 2.0,
+      "weight_hidden": 0.0
+    },
+    {
+      "id": "hidden",
+      "label": "Hidden 蒸馏（关系式）",
+      "loss": "kl_soft_relational",
+      "note": "再加一层表征约束。学生的隐藏宽度与老师不同，只能比 Gram 矩阵（见 distill.py）。",
+      "signal": "hidden",
+      "temperature": 2.0,
+      "weight_hidden": 0.05
+    }
+  ],
+  "loop": {
+    "#": "每轮加多少题。对照组（static / round_robin）加**同样多**，否则比的是数据量不是策略。",
+    "difficulty_step": 0.2,
+    "kl_aspiration": 0.35,
+    "max_difficulty": 1.8,
+    "n_new": 90,
+    "n_probe_min": 8,
+    "priority": {
+      "boundary": 2.5,
+      "clean": 1.0,
+      "noisy": 1.5,
+      "sparse": 2.0,
+      "trap": 3.0
+    },
+    "rounds": 5,
+    "weak_weight": 0.35
+  },
+  "report": {
+    "top_n": 12
+  },
+  "seed": 20261001,
+  "student": {
+    "budget": {
+      "batch": 40,
+      "grad_clip": 5.0,
+      "init_scale": 0.7,
+      "lr": 0.1,
+      "momentum": 0.9,
+      "steps": 220,
+      "warmup": 0,
+      "weight_decay": 0.0002
+    }
+  },
+  "teacher": {
+    "budget": {
+      "batch": 48,
+      "grad_clip": 5.0,
+      "init_scale": 0.7,
+      "lr": 0.15,
+      "momentum": 0.9,
+      "steps": 250,
+      "warmup": 0,
+      "weight_decay": 0.0
+    }
+  },
+  "world": {
+    "dim": 14,
+    "indicator_scale": 2.0,
+    "init_mix": {
+      "boundary": 0.09,
+      "clean": 0.58,
+      "noisy": 0.2,
+      "sparse": 0.08,
+      "trap": 0.05
+    },
+    "n_classes": 4,
+    "n_init": 160,
+    "n_probe": 300,
+    "n_teacher_train": 2500,
+    "prototype_gap": 0.75,
+    "regions": [
+      {
+        "distractor": 0.0,
+        "id": "clean",
+        "label": "干净题",
+        "margin": 1.0,
+        "noise": 0.15,
+        "note": "低噪声、离边界远。初始课程里占大头，应当一开始就会。",
+        "prototype_group": "base",
+        "sparsity": 1.0
+      },
+      {
+        "distractor": 0.0,
+        "id": "noisy",
+        "label": "高噪题",
+        "margin": 1.0,
+        "noise": 0.75,
+        "note": "与 clean **共用原型**（同一任务的高噪声档）⇒ 两者之间有部分迁移。",
+        "prototype_group": "base",
+        "sparsity": 1.0
+      },
+      {
+        "distractor": 0.0,
+        "id": "boundary",
+        "label": "边界题",
+        "margin": 0.35,
+        "noise": 0.2,
+        "note": "贴着决策边界。**结构性难**，靠加同区域的题才补得回来。",
+        "prototype_group": "boundary",
+        "sparsity": 1.0
+      },
+      {
+        "distractor": 0.0,
+        "id": "sparse",
+        "label": "稀疏题",
+        "margin": 1.0,
+        "noise": 0.25,
+        "note": "只有 30% 的特征非零。少量样本下学生抓不住线索。",
+        "prototype_group": "sparse",
+        "sparsity": 0.3
+      },
+      {
+        "distractor": 1.1,
+        "id": "trap",
+        "label": "陷阱题",
+        "margin": 1.0,
+        "noise": 0.2,
+        "note": "标签算完之后再往**相邻类**的原型方向拉 —— 系统性陷阱，不是噪声。",
+        "prototype_group": "trap",
+        "sparsity": 1.0
+      }
+    ],
+    "student_hidden": 28,
+    "teacher_hidden": 32
+  }
+}
