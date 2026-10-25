@@ -5,3 +5,10 @@ out/
 .venv/
 *.egg-info/
 .scratch/
+
+# 构建产物与本地缓存
+build/
+dist/
+.coverage
+.mypy_cache/
+.ruff_cache/
