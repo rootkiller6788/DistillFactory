@@ -154,9 +154,12 @@ L5-distillfactory/
 python main.py run           # 端到端跑一遍并落盘（约 24 s）
 python main.py check         # 只跑验收，不写盘（约 32 s）
 python main.py summary       # 从产物读，不重跑
+
+python -m pytest             # 跑测试（需 pip install -r requirements-dev.txt）
 ```
 
 不需要 `pip install`，不需要激活 venv。核心链路只用标准库。
+安装后（`pip install -e .`）还可以用 `distillfactory` 或 `python -m distillfactory`。
 
 **硬性要求 `requires-python >= 3.12`**：内积一律走 `math.sumprod`（3.12 起才有），训练的热路径靠它。
 
