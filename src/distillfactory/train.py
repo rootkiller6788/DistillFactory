@@ -122,20 +122,27 @@ def train_student(
         mu = budget.momentum
         wd = budget.weight_decay
 
+        # 参数指针取成局部名：下面每个元素一次，`model.W1[r][k]` 的双层下标
+        # 解析会重复三遍（读、读、写）。行指针只解析一次，运算顺序完全不变。
+        W1, W2 = model.W1, model.W2
         for r in range(model.d_hid):
             row_v = vel_w1[r]
             row_g = acc.W1[r]
+            row_w = W1[r]
             for k in range(model.d_in):
-                row_v[k] = mu * row_v[k] - lr * (row_g[k] + wd * model.W1[r][k])
-                model.W1[r][k] += row_v[k]
+                v = mu * row_v[k] - lr * (row_g[k] + wd * row_w[k])
+                row_v[k] = v
+                row_w[k] += v
             vel_b1[r] = mu * vel_b1[r] - lr * acc.b1[r]
             model.b1[r] += vel_b1[r]
         for r in range(model.d_out):
             row_v = vel_w2[r]
             row_g = acc.W2[r]
+            row_w = W2[r]
             for k in range(model.d_hid):
-                row_v[k] = mu * row_v[k] - lr * (row_g[k] + wd * model.W2[r][k])
-                model.W2[r][k] += row_v[k]
+                v = mu * row_v[k] - lr * (row_g[k] + wd * row_w[k])
+                row_v[k] = v
+                row_w[k] += v
             vel_b2[r] = mu * vel_b2[r] - lr * acc.b2[r]
             model.b2[r] += vel_b2[r]
 

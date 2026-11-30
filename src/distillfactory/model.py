@@ -157,10 +157,15 @@ class MLP:
     # ---- 前向
 
     def hidden(self, x: Sequence[float]) -> list[float]:
-        return [math.tanh(math.sumprod(row, x) + b) for row, b in zip(self.W1, self.b1)]
+        # 把 math 的函数取成局部名：这是全项目调用最密的一行（每个 batch
+        # 每个样本每个隐藏单元一次），逐元素的全局属性查找会实打实地叠上去。
+        sumprod = math.sumprod
+        tanh = math.tanh
+        return [tanh(sumprod(row, x) + b) for row, b in zip(self.W1, self.b1)]
 
     def logits_of_hidden(self, h: Sequence[float]) -> list[float]:
-        return [math.sumprod(row, h) + b for row, b in zip(self.W2, self.b2)]
+        sumprod = math.sumprod
+        return [sumprod(row, h) + b for row, b in zip(self.W2, self.b2)]
 
     def forward(self, x: Sequence[float]) -> tuple[list[float], list[float]]:
         h = self.hidden(x)
