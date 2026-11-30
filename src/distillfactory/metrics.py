@@ -40,6 +40,8 @@
 from __future__ import annotations
 
 import math
+from itertools import chain
+from operator import mul
 from typing import Any, Mapping, Sequence
 
 from .model import MLP, log_softmax
@@ -100,12 +102,18 @@ def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     yc = [[row[k] - my[k] for k in range(q)] for row in ys]
 
     def fro(mat: Sequence[Sequence[float]]) -> float:
-        return math.sqrt(math.fsum(v * v for row in mat for v in row))
+        # `chain` + `map(mul, ...)` 在 C 层迭代；`fsum` 是精确求和、与迭代顺序无关，
+        # 所以这与 `fsum(v*v for row in mat for v in row)` 逐位相同。
+        flat = chain.from_iterable(mat)
+        return math.sqrt(math.fsum(map(mul, flat, chain.from_iterable(mat))))
 
     gx = _symmetric_gram(xc)
     gy = _symmetric_gram(yc)
     # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
-    cross = math.fsum(gx[i][j] * gy[i][j] for i in range(n) for j in range(n))
+    # 同样：同一个乘积集合 + 精确求和 ⇒ 与双层生成器逐位相同，但快约一倍。
+    cross = math.fsum(
+        map(mul, chain.from_iterable(gx), chain.from_iterable(gy))
+    )
     nx, ny = fro(gx), fro(gy)
     if nx <= 1e-15 or ny <= 1e-15:
         return 0.0
