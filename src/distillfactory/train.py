@@ -99,16 +99,16 @@ def train_student(
         idx = step_rng.sample_indices(n, min(budget.batch, n))
         batch = [signals[i] for i in idx]
 
-        # **一次前向，两处用**：`compute_loss` 要 logits，`accumulate_into` 要 hidden。
+        # **一次前向，两处用**：`compute_loss` 要 logits，`accumulate_batch_into` 要 hidden。
         # 分开算会让每一步多做一次全量前向（实测这一步吃掉整个训练 40% 的时间）。
-        hs, logits = model.forward_batch([s.x for s in batch])
+        xs = [s.x for s in batch]
+        hs, logits = model.forward_batch(xs)
         out: LossOut = compute_loss(spec, batch, hs, logits, proj=proj)
 
-        # ---- 累加梯度（原地，不分配）
+        # ---- 累加梯度：整批按列算，不分配中间列表（见 `accumulate_batch_into`）
         acc.zero()
         m = float(len(batch))
-        for i, s in enumerate(batch):
-            model.accumulate_into(s.x, hs[i], out.dlogits[i], out.dhidden[i], acc)
+        model.accumulate_batch_into(xs, hs, out.dlogits, out.dhidden, acc)
         acc.scale(1.0 / m)  # batch loss 取平均，绝不取和（见模块文档第 1 条）
 
         norm = clip_buffers(acc, budget.grad_clip)
