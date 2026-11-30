@@ -30,7 +30,7 @@ from typing import Any, Mapping, Sequence
 
 from .curriculum import diagnose, difficulty_for, generate_hard_cases, pick_target, targeted_improvement
 from .distill import compile_spec
-from .metrics import measure_gap, per_region_accuracy
+from .metrics import measure_gap, per_region_accuracy, probe_teacher_gram
 from .model import MLP
 from .rng import Rng, digest_of
 from .schema import (
@@ -97,6 +97,7 @@ def run_loop(
     tag: str,
     floor: Any = None,
     initial_result: StudentResult | None = None,
+    teacher_prep: Any = None,
 ) -> LoopResult:
     """跑一条闭环（或对照组）。`mode` 决定「补哪里」，`spec` 决定「学什么」。
 
@@ -121,6 +122,11 @@ def run_loop(
 
     teacher_before = teacher.digest()
 
+    # 老师冻结、探针固定 ⇒ CKA 的教学侧 Gram 在整条闭环里不变，算一次即可
+    # （不传则退回 `measure_gap` 逐调用重算，结果逐位相同）。
+    if teacher_prep is None:
+        teacher_prep = probe_teacher_gram(teacher, world.probe)
+
     # ---- 初始课程
     dataset: list[TeacherSignal] = signals_of(teacher, world, world.examples)
     if initial_result is None:
@@ -129,7 +135,7 @@ def run_loop(
         )
         current = measure_gap(
             spec_id=spec.id, round_index=0, teacher=teacher, student=model,
-            world=world, probe=world.probe, proj=proj,
+            world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
         )
     else:
         # 同一 spec 的初始拟合与 mode 无关；由 `pipeline` 统一算一次后共享。
@@ -166,7 +172,7 @@ def run_loop(
         )
         nxt = measure_gap(
             spec_id=spec.id, round_index=r, teacher=teacher, student=model,
-            world=world, probe=world.probe, proj=proj,
+            world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
         )
         d_t, d_o = targeted_improvement(current, nxt, world, target)
         label = next(x.label for x in world.regions if x.id == target)
@@ -223,6 +229,7 @@ def matched_floor(
     spec: DistillSpec,
     n: int,
     proj: Sequence[Sequence[float]] | None,
+    teacher_prep: Any = None,
 ) -> Any:
     """**同规模均衡**的下界：把 `n` 道题**均匀**分给各 region，一次性训练一个学生。
 
@@ -246,7 +253,7 @@ def matched_floor(
     model, _ = _fit(cfg=cfg, world=world, spec=spec, signals=sig, round_index=-2, proj=proj)
     return measure_gap(
         spec_id=spec.id, round_index=-2, teacher=teacher, student=model,
-        world=world, probe=world.probe, proj=proj,
+        world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
     )
 
 
@@ -257,6 +264,7 @@ def oracle_floor(
     teacher: MLP,
     spec: DistillSpec,
     proj: Sequence[Sequence[float]] | None,
+    teacher_prep: Any = None,
 ) -> Any:
     """**容量下界**：把老师的全量数据都给学生。
 
@@ -280,5 +288,5 @@ def oracle_floor(
     model, _ = _fit(cfg=cfg, world=world, spec=spec, signals=sig, round_index=-3, proj=proj)
     return measure_gap(
         spec_id=spec.id, round_index=-3, teacher=teacher, student=model,
-        world=world, probe=world.probe, proj=proj,
+        world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
     )

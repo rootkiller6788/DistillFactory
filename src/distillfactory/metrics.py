@@ -85,6 +85,53 @@ def _symmetric_gram(rows: Sequence[Sequence[float]]) -> list[list[float]]:
     return g
 
 
+def _center(rows: Sequence[Sequence[float]]) -> list[list[float]]:
+    """按列中心化。"""
+    n = len(rows)
+    p = len(rows[0])
+    mean = [math.fsum(row[k] for row in rows) / n for k in range(p)]
+    return [[row[k] - mean[k] for k in range(p)] for row in rows]
+
+
+def _fro(mat: Sequence[Sequence[float]]) -> float:
+    # `chain` + `map(mul, ...)` 在 C 层迭代；`fsum` 是精确求和、与迭代顺序无关，
+    # 所以这与 `fsum(v*v for row in mat for v in row)` 逐位相同。
+    flat = chain.from_iterable(mat)
+    return math.sqrt(math.fsum(map(mul, flat, chain.from_iterable(mat))))
+
+
+def probe_teacher_gram(teacher: Any, probe: Sequence[Any]) -> tuple[list[list[float]], float]:
+    """老师侧 CKA 的**只算一次**部分：中心化 Gram + 它的 Frobenius 范数。
+
+    老师是冻结的、探针集是固定的，于是同一份探针上每一名学生都要重算的
+    `gy`/`ny` 其实不变。`run_pipeline` 算一次后沿调用链传下去，能省掉
+    几十次 O(n²·m_t) 的重复计算。
+    """
+    ys = [teacher.forward(e.x)[0] for e in probe]
+    if len(ys) < 2:
+        return [], 0.0
+    gy = _symmetric_gram(_center(ys))
+    return gy, _fro(gy)
+
+
+def _cka_from_gram(
+    xs: Sequence[Sequence[float]], gy: Sequence[Sequence[float]], ny: float
+) -> float:
+    """已知老师侧 `(gy, ny)` 时的 CKA。与 `cka(xs, ys)` 逐位相同。"""
+    n = len(xs)
+    if n < 2 or not gy:
+        return 0.0
+    gx = _symmetric_gram(_center(xs))
+    nx = _fro(gx)
+    if nx <= 1e-15 or ny <= 1e-15:
+        return 0.0
+    # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
+    cross = math.fsum(
+        map(mul, chain.from_iterable(gx), chain.from_iterable(gy))
+    )
+    return max(0.0, min(1.0, cross / (nx * ny)))
+
+
 def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     """Centered Kernel Alignment。**维度无关，不需要投影。**
 
@@ -92,32 +139,10 @@ def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     先各自按列中心化，然后 `‖XᵀY‖_F² / (‖XᵀX‖_F·‖YᵀY‖_F)`。
     取值 [0, 1]，1 表示两套表征的**样本间相似度结构**完全一致。
     """
-    n = len(xs)
-    if n < 2:
+    if len(xs) < 2:
         return 0.0
-    p, q = len(xs[0]), len(ys[0])
-    mx = [math.fsum(row[k] for row in xs) / n for k in range(p)]
-    my = [math.fsum(row[k] for row in ys) / n for k in range(q)]
-    xc = [[row[k] - mx[k] for k in range(p)] for row in xs]
-    yc = [[row[k] - my[k] for k in range(q)] for row in ys]
-
-    def fro(mat: Sequence[Sequence[float]]) -> float:
-        # `chain` + `map(mul, ...)` 在 C 层迭代；`fsum` 是精确求和、与迭代顺序无关，
-        # 所以这与 `fsum(v*v for row in mat for v in row)` 逐位相同。
-        flat = chain.from_iterable(mat)
-        return math.sqrt(math.fsum(map(mul, flat, chain.from_iterable(mat))))
-
-    gx = _symmetric_gram(xc)
-    gy = _symmetric_gram(yc)
-    # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
-    # 同样：同一个乘积集合 + 精确求和 ⇒ 与双层生成器逐位相同，但快约一倍。
-    cross = math.fsum(
-        map(mul, chain.from_iterable(gx), chain.from_iterable(gy))
-    )
-    nx, ny = fro(gx), fro(gy)
-    if nx <= 1e-15 or ny <= 1e-15:
-        return 0.0
-    return max(0.0, min(1.0, cross / (nx * ny)))
+    gy = _symmetric_gram(_center(ys))
+    return _cka_from_gram(xs, gy, _fro(gy))
 
 
 def _unit(v: Sequence[float]) -> list[float]:
@@ -134,6 +159,7 @@ def measure_gap(
     world: World,
     probe: Sequence[Example],
     proj: Sequence[Sequence[float]] | None = None,
+    teacher_prep: tuple[Sequence[Sequence[float]], float] | None = None,
 ) -> StudentResult:
     """在**固定的探针集**上量 Gap。探针集与课程无关 —— 否则「Gap 下降」可能只是题变了。
 
@@ -142,6 +168,10 @@ def measure_gap(
     不传就按 `(spec_id, 老师隐藏宽度)` 派生一个**固定**投影。
     早先这里把 `proj` 写成必填，于是 output / logit 两个 spec 根本跑不起来 ——
     而那正是「三层对比」表里的两行。
+
+    `teacher_prep` 是 `probe_teacher_gram(teacher, probe)` 的结果。老师冻结、
+    探针固定，这部分在几十次 `measure_gap` 之间完全相同；调用方算一次传进来，
+    省掉重复的 O(n²·m_t) Gram 计算。不传则退回逐调用重算，结果逐位相同。
     """
     hs: list[list[float]] = []
     hts: list[list[float]] = []
@@ -203,7 +233,11 @@ def measure_gap(
         )
 
     n = len(probe)
-    cka_val = cka(hs, hts)
+    cka_val = (
+        _cka_from_gram(hs, teacher_prep[0], teacher_prep[1])
+        if teacher_prep is not None
+        else cka(hs, hts)
+    )
     gap = GapMetrics(
         acc_gap=gap_hits / n,
         kl_gap=kl_sum / n,

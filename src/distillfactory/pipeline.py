@@ -31,7 +31,7 @@ from typing import Any, Mapping
 from .config import protocol_digest, version_digest
 from .distill import compile_spec, projection_matrix
 from .loop import budget_of, matched_floor, oracle_floor, run_loop
-from .metrics import measure_gap, per_region_accuracy, weighted_gap
+from .metrics import measure_gap, per_region_accuracy, probe_teacher_gram, weighted_gap
 from .rng import Rng, digest_of
 from .schema import (
     BenchmarkResult,
@@ -81,6 +81,7 @@ def _fit(
     proj: Any,
     round_index: int,
     init_key: str | None = None,
+    teacher_prep: Any = None,
 ) -> tuple[StudentResult, Any]:
     """从同一份初始化训练一个学生并量 Gap。`pipeline` 里所有学生都走这一个函数。
 
@@ -108,7 +109,7 @@ def _fit(
     return (
         measure_gap(
             spec_id=spec.id, round_index=round_index, teacher=teacher, student=model,
-            world=world, probe=world.probe, proj=proj,
+            world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
         ),
         trace,
     )
@@ -121,6 +122,7 @@ def marginal_value_table(
     teacher: Any,
     spec: Any,
     proj: Any,
+    teacher_prep: Any = None,
 ) -> tuple[MarginalRow, ...]:
     """**每个 region 的边际价值**：从同一份初始课程出发，只补 `n_new` 道某族的题。
 
@@ -130,7 +132,7 @@ def marginal_value_table(
     ridx = region_indices(world)
     base = signals_of(teacher, world, world.examples)
     r0, _ = _fit(cfg=cfg, world=world, teacher=teacher, spec=spec,
-                 signals=base, proj=proj, round_index=-10)
+                 signals=base, proj=proj, round_index=-10, teacher_prep=teacher_prep)
     acc0 = per_region_accuracy(r0, world)
     n_new = int(cfg["loop"]["n_new"])
 
@@ -145,7 +147,7 @@ def marginal_value_table(
         )
         r1, _ = _fit(cfg=cfg, world=world, teacher=teacher, spec=spec,
                      signals=base + signals_of(teacher, world, extra), proj=proj,
-                     round_index=-11)
+                     round_index=-11, teacher_prep=teacher_prep)
         acc1 = per_region_accuracy(r1, world)
         others = [x.id for x in world.regions if x.id != r.id]
         d_other = (
@@ -234,6 +236,9 @@ def run_pipeline(
     prio = {k: float(v) for k, v in cfg["loop"]["priority"].items()}
     n_final = int(cfg["world"]["n_init"]) + int(cfg["loop"]["rounds"]) * int(cfg["loop"]["n_new"])
 
+    # 老师冻结、探针固定 ⇒ CKA 的老师侧 Gram 全流程只算一次，沿调用链传下去。
+    teacher_prep = probe_teacher_gram(teacher, world.probe)
+
     # ---- 第 0 轮的拟合只依赖 `(seed, spec, 初始课程)`，与 `mode` 无关。
     #      主表与对照表共用同一份结果，否则同一份训练会被重复跑 3 次 ——
     #      这不仅是浪费：三次跑出来**必须**一样，不一样就说明初始拟合偷偷读了 mode。
@@ -247,6 +252,7 @@ def run_pipeline(
             cached, _ = _fit(
                 cfg=cfg, world=world, teacher=teacher, spec=spec,
                 signals=base_signals, proj=proj if use_proj else None, round_index=0,
+                teacher_prep=teacher_prep,
             )
             initial_cache[key] = cached
         return cached
@@ -256,8 +262,9 @@ def run_pipeline(
     floor_results: dict[str, StudentResult] = {}
     for sid in specs:
         mf = matched_floor(cfg=cfg, world=world, teacher=teacher, spec=specs[sid],
-                           n=n_final, proj=proj)
-        of = oracle_floor(cfg=cfg, world=world, teacher=teacher, spec=specs[sid], proj=proj)
+                           n=n_final, proj=proj, teacher_prep=teacher_prep)
+        of = oracle_floor(cfg=cfg, world=world, teacher=teacher, spec=specs[sid], proj=proj,
+                          teacher_prep=teacher_prep)
         floor_results[sid] = mf
         floors[sid] = {
             "matched": mf.gap.to_dict(),
@@ -277,7 +284,7 @@ def run_pipeline(
             cfg=cfg, world=world, teacher=teacher, spec=spec, mode="failure",
             proj=proj if use_proj else None,
             tag="active", floor=floor_results[sid],
-            initial_result=initial_of(spec, use_proj),
+            initial_result=initial_of(spec, use_proj), teacher_prep=teacher_prep,
         )
         loops.append(res)
         log(f"main {sid}/failure gap {res.gap_initial.acc_gap:.4f} -> {res.gap_final.acc_gap:.4f} "
@@ -292,13 +299,15 @@ def run_pipeline(
             spec = specs[str(level)]
             res = run_loop(cfg=cfg, world=world, teacher=teacher, spec=spec, mode=mode,
                            proj=None, tag="static", floor=floor_results[spec.id],
-                           initial_result=initial_of(spec, False))
+                           initial_result=initial_of(spec, False),
+                           teacher_prep=teacher_prep)
             loops.append(res)
             log(f"ctrl {spec.id}/{mode} gap {res.gap_initial.acc_gap:.4f} -> "
                 f"{res.gap_final.acc_gap:.4f} share={res.reduction_share:.3f}")
 
     marginal = marginal_value_table(cfg=cfg, world=world, teacher=teacher,
-                                    spec=specs[MARGINAL_LEVEL], proj=None)
+                                    spec=specs[MARGINAL_LEVEL], proj=None,
+                                    teacher_prep=teacher_prep)
     log("marginal: " + " ".join(f"{m.region}={m.gap_delta:+.4f}" for m in marginal))
 
     rows = tuple(_method_row(r, specs[r.spec_id], world, prio) for r in loops)
@@ -354,6 +363,7 @@ def hidden_ablation(
     world: Any,
     teacher: Any,
     proj: Any,
+    teacher_prep: Any = None,
 ) -> dict[str, Any]:
     """`hidden` 层的两条路：**关系式匹配** vs **固定随机投影**。
 
@@ -365,11 +375,14 @@ def hidden_ablation(
     raw_proj = {**raw_rel, "id": "hidden_projected", "loss": "kl_soft_projected",
                 "label": "Hidden 蒸馏（随机投影消融）"}
     base = signals_of(teacher, world, world.examples)
+    if teacher_prep is None:
+        teacher_prep = probe_teacher_gram(teacher, world.probe)
     out: dict[str, Any] = {}
     for tag, raw in (("hidden_relational", raw_rel), ("hidden_projected", raw_proj)):
         spec = compile_spec(raw)
         r, trace = _fit(cfg=cfg, world=world, teacher=teacher, spec=spec, signals=base,
-                        proj=proj, round_index=-20, init_key="hidden_ablation")
+                        proj=proj, round_index=-20, init_key="hidden_ablation",
+                        teacher_prep=teacher_prep)
         out[tag] = {
             "spec_id": spec.id,
             "loss": spec.loss,
