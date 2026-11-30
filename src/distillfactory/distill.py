@@ -148,7 +148,18 @@ def _unit(v: Sequence[float]) -> tuple[list[float], float]:
 
 
 def _gram(us: Sequence[Sequence[float]]) -> list[list[float]]:
-    return [[math.sumprod(a, b) for b in us] for a in us]
+    """`G = u·uᵀ`。Gram 对称，只算上三角再镜像 —— 与逐项重算**逐位相同**
+    （`sumprod(us[j], us[i])` 与镜像位置的原式是同一个浮点数），省掉一半内积。"""
+    n = len(us)
+    g = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        ui = us[i]
+        gi = g[i]
+        for j in range(i, n):
+            v = math.sumprod(ui, us[j])
+            gi[j] = v
+            g[j][i] = v
+    return g
 
 
 def _through_norm(u: Sequence[float], du: Sequence[float], n: float) -> list[float]:
