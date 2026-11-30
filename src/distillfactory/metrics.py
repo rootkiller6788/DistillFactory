@@ -64,6 +64,25 @@ def _argmax(xs: Sequence[float]) -> int:
     return best
 
 
+def _symmetric_gram(rows: Sequence[Sequence[float]]) -> list[list[float]]:
+    """`G = rows·rowsᵀ` 的**上三角 + 镜像**。
+
+    Gram 矩阵对称，逐项重算 `sumprod(rows[j], rows[i])` 得到的是同一个浮点数
+    （乘积与相加顺序都不变），所以只算上三角是**逐位等价**的，不是近似。
+    n=300 时这一条把 CKA 里最贵的那一步砍掉一半。
+    """
+    n = len(rows)
+    g = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        ri = rows[i]
+        gi = g[i]
+        for j in range(i, n):
+            v = math.sumprod(ri, rows[j])
+            gi[j] = v
+            g[j][i] = v
+    return g
+
+
 def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     """Centered Kernel Alignment。**维度无关，不需要投影。**
 
@@ -83,8 +102,8 @@ def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     def fro(mat: Sequence[Sequence[float]]) -> float:
         return math.sqrt(math.fsum(v * v for row in mat for v in row))
 
-    gx = [[math.sumprod(xc[i], xc[j]) for j in range(n)] for i in range(n)]
-    gy = [[math.sumprod(yc[i], yc[j]) for j in range(n)] for i in range(n)]
+    gx = _symmetric_gram(xc)
+    gy = _symmetric_gram(yc)
     # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
     cross = math.fsum(gx[i][j] * gy[i][j] for i in range(n) for j in range(n))
     nx, ny = fro(gx), fro(gy)
