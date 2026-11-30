@@ -25,16 +25,13 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, Mapping, Sequence
 
 from .curriculum import diagnose, difficulty_for, generate_hard_cases, pick_target, targeted_improvement
-from .distill import compile_spec
 from .metrics import measure_gap, per_region_accuracy, probe_teacher_gram
 from .model import MLP
 from .rng import Rng, digest_of
 from .schema import (
-    Dataset,
     DistillSpec,
     LoopResult,
     RoundRecord,

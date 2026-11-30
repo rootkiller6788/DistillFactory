@@ -29,7 +29,6 @@ import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from .config import ConfigError
 from .model import MLP
 from .rng import Rng, digest_of
 from .schema import Example, Region, TeacherSignal, World
@@ -451,8 +450,6 @@ def world_check(world: World, teacher: Teacher, cfg: Mapping[str, Any]) -> dict[
     ② 各 region 的难度**确实不一样**（不然「按失败类型补题」没有区分度）；
     ③ `trap` 上「只看 x 的几何位置」的准确率低于 `clean`（陷阱真的在起作用）。
     """
-    from .model import MLP as _MLP  # noqa: F401
-
     chance = 1.0 / world.n_classes
     per_region: dict[str, dict[str, float]] = {}
     for r in world.regions:

@@ -309,7 +309,6 @@ def cmd_regions(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json({"world": w, "check": wc, "per_region_final": diag["per_region_final"]})
         return 0
-    key = f"{w['regions'][0]['id']}"  # 占位，下面按实际循环取
     cols = (("region", 10), ("标签", 10), ("noise", 6), ("margin", 7), ("稀疏", 6),
             ("陷阱", 6), ("初始条数", 9), ("老师acc", 8))
     print(_header(cols, right=(2, 3, 4, 5, 6, 7)))
@@ -330,7 +329,6 @@ def cmd_regions(args: argparse.Namespace) -> int:
     print("各闭环末轮的学生准确率：")
     for k, v in sorted(diag["per_region_final"].items()):
         print(f"  {k:20s} " + "  ".join(f"{kk}={vv:.3f}" for kk, vv in sorted(v.items())))
-    del key
     return 0
 
 
