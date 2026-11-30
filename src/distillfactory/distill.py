@@ -247,7 +247,7 @@ def compute_loss(
             u, nn = _unit(hs[i])
             us.append(u)
             ns.append(nn)
-            ut.append(_unit(s.hidden)[0])
+            ut.append(s.hidden_unit)
         gs = _gram(us)
         gt = _gram(ut)
         scale = 1.0 / (n * n)
@@ -277,7 +277,7 @@ def compute_loss(
         tot = 0.0
         for i, s in enumerate(signals):
             u, nn = _unit(hs[i])
-            t = _unit(s.hidden)[0]
+            t = s.hidden_unit
             ph = [math.sumprod(proj[j], u) for j in range(d_to)]
             diff = [ph[j] - t[j] for j in range(d_to)]
             tot += math.fsum(v * v for v in diff)

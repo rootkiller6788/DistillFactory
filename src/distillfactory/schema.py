@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Mapping, Sequence
 
 __all__ = [
@@ -206,6 +207,20 @@ class TeacherSignal:
         ex = [math.exp(v - m) for v in self.logits]
         s = math.fsum(ex)
         return max(ex) / s
+
+    @cached_property
+    def hidden_unit(self) -> tuple[float, ...]:
+        """老师隐藏表征的单位化版本，**每个 signal 只算一次**。
+
+        关系式匹配与投影匹配每一步都要用到它，而同一批信号在整轮训练里被反复
+        采样；早先 `compute_loss` 每一步都重算 `_unit(s.hidden)`。`cached_property`
+        直接写实例的 `__dict__`，对 frozen dataclass 同样有效。数值与
+        `_unit(s.hidden)[0]` 逐位相同。
+        """
+        n = math.sqrt(math.fsum(v * v for v in self.hidden))
+        if n <= 1e-12:
+            return tuple(self.hidden)
+        return tuple(v / n for v in self.hidden)
 
     def to_dict(self) -> dict[str, Any]:
         return {
