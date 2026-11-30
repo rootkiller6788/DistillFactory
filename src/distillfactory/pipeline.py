@@ -234,6 +234,23 @@ def run_pipeline(
     prio = {k: float(v) for k, v in cfg["loop"]["priority"].items()}
     n_final = int(cfg["world"]["n_init"]) + int(cfg["loop"]["rounds"]) * int(cfg["loop"]["n_new"])
 
+    # ---- 第 0 轮的拟合只依赖 `(seed, spec, 初始课程)`，与 `mode` 无关。
+    #      主表与对照表共用同一份结果，否则同一份训练会被重复跑 3 次 ——
+    #      这不仅是浪费：三次跑出来**必须**一样，不一样就说明初始拟合偷偷读了 mode。
+    base_signals = signals_of(teacher, world, world.examples)
+    initial_cache: dict[tuple[str, bool], StudentResult] = {}
+
+    def initial_of(spec: Any, use_proj: bool) -> StudentResult:
+        key = (spec.id, use_proj)
+        cached = initial_cache.get(key)
+        if cached is None:
+            cached, _ = _fit(
+                cfg=cfg, world=world, teacher=teacher, spec=spec,
+                signals=base_signals, proj=proj if use_proj else None, round_index=0,
+            )
+            initial_cache[key] = cached
+        return cached
+
     # ---- 下界：每个层次只算一次，三种模式共享同一个对象
     floors: dict[str, Any] = {}
     floor_results: dict[str, StudentResult] = {}
@@ -255,10 +272,12 @@ def run_pipeline(
     loops: list[LoopResult] = []
     for sid in MAIN_LEVELS:
         spec = specs[sid]
+        use_proj = spec.loss in ("kl_soft_relational", "kl_soft_projected")
         res = run_loop(
             cfg=cfg, world=world, teacher=teacher, spec=spec, mode="failure",
-            proj=proj if spec.loss in ("kl_soft_relational", "kl_soft_projected") else None,
+            proj=proj if use_proj else None,
             tag="active", floor=floor_results[sid],
+            initial_result=initial_of(spec, use_proj),
         )
         loops.append(res)
         log(f"main {sid}/failure gap {res.gap_initial.acc_gap:.4f} -> {res.gap_final.acc_gap:.4f} "
@@ -272,7 +291,8 @@ def run_pipeline(
                 continue
             spec = specs[str(level)]
             res = run_loop(cfg=cfg, world=world, teacher=teacher, spec=spec, mode=mode,
-                           proj=None, tag="static", floor=floor_results[spec.id])
+                           proj=None, tag="static", floor=floor_results[spec.id],
+                           initial_result=initial_of(spec, False))
             loops.append(res)
             log(f"ctrl {spec.id}/{mode} gap {res.gap_initial.acc_gap:.4f} -> "
                 f"{res.gap_final.acc_gap:.4f} share={res.reduction_share:.3f}")

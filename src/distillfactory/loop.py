@@ -38,6 +38,7 @@ from .schema import (
     DistillSpec,
     LoopResult,
     RoundRecord,
+    StudentResult,
     TeacherSignal,
     TrainBudget,
     World,
@@ -95,8 +96,14 @@ def run_loop(
     proj: Sequence[Sequence[float]] | None,
     tag: str,
     floor: Any = None,
+    initial_result: StudentResult | None = None,
 ) -> LoopResult:
     """跑一条闭环（或对照组）。`mode` 决定「补哪里」，`spec` 决定「学什么」。
+
+    `initial_result` 允许外部传入第 0 轮的结果。同一 `spec` 的初始拟合只依赖
+    `(seed, spec, 初始课程)`，与 `mode` 无关 —— `run_pipeline` 里三个模式共享
+    同一份初始拟合，不必各训一遍。传进来的对象必须是**同一条**路径算出来的
+    （见 `pipeline._initial_of`），否则「同一格在两个表里是两个东西」。
 
     `floor` 可以外部传进来：`matched_floor` 只与 `(spec, 数据量)` 有关，
     与 `mode` 无关。三种模式各算一遍会让 `run` 多花两倍时间，
@@ -116,13 +123,17 @@ def run_loop(
 
     # ---- 初始课程
     dataset: list[TeacherSignal] = signals_of(teacher, world, world.examples)
-    model, _ = _fit(
-        cfg=cfg, world=world, spec=spec, signals=dataset, round_index=0, proj=proj
-    )
-    current = measure_gap(
-        spec_id=spec.id, round_index=0, teacher=teacher, student=model,
-        world=world, probe=world.probe, proj=proj,
-    )
+    if initial_result is None:
+        model, _ = _fit(
+            cfg=cfg, world=world, spec=spec, signals=dataset, round_index=0, proj=proj
+        )
+        current = measure_gap(
+            spec_id=spec.id, round_index=0, teacher=teacher, student=model,
+            world=world, probe=world.probe, proj=proj,
+        )
+    else:
+        # 同一 spec 的初始拟合与 mode 无关；由 `pipeline` 统一算一次后共享。
+        current = initial_result
     first_result = current
     gap_initial = current.gap
     n_dataset_initial = len(dataset)
