@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from operator import mul
 from typing import Any, Mapping, Sequence
 
 from .model import MLP, log_softmax, softmax
@@ -229,11 +230,17 @@ def compute_loss(
             (gs[i][j] - gt[i][j]) ** 2 for i in range(n) for j in range(n)
         ) * scale
         # dL/du = (E + Eᵀ) u
+        #
+        # `gs` / `gt` 都是 Gram 矩阵（对称），因此 `e` 也对称，
+        # `e[i][j] + e[j][i]` 恒等于 `2.0 * e[i][j]` —— IEEE 下 x+x 与 2·x
+        # 都是精确运算，这不是近似。于是 (E + Eᵀ)u 退化成 2·E·u：
+        # 先按列转置 `us`，每行只做 d_hid 次 C 层的 `sumprod`，
+        # 而不是 n·d_hid 次 Python 层生成器求和。`fsum` 精确且与顺序无关，
+        # 乘积集合与原式完全相同，所以结果逐位相同。
+        us_t = list(zip(*us))
         for i in range(n):
-            du = [
-                math.fsum((e[i][j] + e[j][i]) * us[j][k] for j in range(n))
-                for k in range(d_hid)
-            ]
+            row = [2.0 * e[i][j] for j in range(n)]
+            du = [math.fsum(map(mul, row, us_t[k])) for k in range(d_hid)]
             dhidden[i] = _through_norm(us[i], du, ns[i])
 
     # ---- 固定随机投影匹配（消融）
