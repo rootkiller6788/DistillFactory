@@ -247,9 +247,14 @@ def build_world(cfg: Mapping[str, Any]) -> World:
 
     # 每个 **prototype_group** 一套原型。`clean` 与 `noisy` 同组（同一个任务的两个噪声档），
     # 其余各自成组。这是「归因能不能成立」的物理基础，见 schema.World 的文档。
+    #
+    # region id → 原型组只建一次映射；原先是每个 region 都扫一遍配置（O(R²)）。
+    group_of = {
+        str(x["id"]): str(x.get("prototype_group", x["id"])) for x in w["regions"]
+    }
     groups: list[str] = []
     for r in regions:
-        g = str(next(x for x in w["regions"] if x["id"] == r.id).get("prototype_group", r.id))
+        g = group_of[r.id]
         if g not in groups:
             groups.append(g)
     prototypes: dict[str, tuple[tuple[float, ...], ...]] = {
@@ -261,10 +266,9 @@ def build_world(cfg: Mapping[str, Any]) -> World:
         )
         for g in groups
     }
-    proto_of: dict[str, tuple[tuple[float, ...], ...]] = {}
-    for r in regions:
-        g = str(next(x for x in w["regions"] if x["id"] == r.id).get("prototype_group", r.id))
-        proto_of[r.id] = prototypes[g]
+    proto_of: dict[str, tuple[tuple[float, ...], ...]] = {
+        r.id: prototypes[group_of[r.id]] for r in regions
+    }
 
     mix = w["init_mix"]
     n_init = int(w["n_init"])
