@@ -274,16 +274,21 @@ def compute_loss(
         if proj is None:
             raise ValueError("kl_soft_projected 需要一个投影矩阵，但没有传进来")
         d_to = len(proj)
+        # 投影矩阵按列读：`proj_t[k]` 是第 k 个输入维在所有输出维上的权重。
+        # 转置一次，内层就能走 `map(mul, 列, diff)` —— C 层迭代，替掉
+        # d_hid 次 Python 层生成器求和。fsum 精确且与顺序无关，乘积集合相同，
+        # 所以结果逐位相同。
+        proj_t = list(zip(*proj))
         tot = 0.0
         for i, s in enumerate(signals):
             u, nn = _unit(hs[i])
             t = s.hidden_unit
             ph = [math.sumprod(proj[j], u) for j in range(d_to)]
             diff = [ph[j] - t[j] for j in range(d_to)]
-            tot += math.fsum(v * v for v in diff)
+            tot += math.fsum(map(mul, diff, diff))
             # dL/du = (2/n) Pᵀ(Pu − t)
             du = [
-                (2.0 / n) * math.fsum(proj[j][k] * diff[j] for j in range(d_to))
+                (2.0 / n) * math.fsum(map(mul, proj_t[k], diff))
                 for k in range(d_hid)
             ]
             dhidden[i] = _through_norm(u, du, nn)
