@@ -254,8 +254,11 @@ def compute_loss(
         gt = _gram(ut)
         scale = 1.0 / (n * n)
         e = [[2.0 * scale * (gs[i][j] - gt[i][j]) for j in range(n)] for i in range(n)]
+        # 物化成列表再交给 fsum：fsum 不必逐项驱动生成器，n² 项时约快一成。
+        # 表达式保持 `**2` 而不是 `x*x` —— 大值时 libm 的 pow 与乘法可能差
+        # 1 ulp，这一行要的是逐位不变（见 `_gram` 的对称性同理）。
         parts["relational"] = math.fsum(
-            (gs[i][j] - gt[i][j]) ** 2 for i in range(n) for j in range(n)
+            [(gs[i][j] - gt[i][j]) ** 2 for i in range(n) for j in range(n)]
         ) * scale
         # dL/du = (E + Eᵀ) u
         #
