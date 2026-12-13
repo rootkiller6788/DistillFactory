@@ -31,7 +31,7 @@ from typing import Any, Mapping
 from .config import protocol_digest, version_digest
 from .distill import compile_spec, projection_matrix
 from .loop import budget_of, matched_floor, oracle_floor, run_loop
-from .metrics import measure_gap, per_region_accuracy, probe_teacher_gram, weighted_gap
+from .metrics import measure_gap, per_region_accuracy, teacher_probe_prep, weighted_gap
 from .rng import Rng, digest_of
 from .schema import (
     BenchmarkResult,
@@ -236,8 +236,8 @@ def run_pipeline(
     prio = {k: float(v) for k, v in cfg["loop"]["priority"].items()}
     n_final = int(cfg["world"]["n_init"]) + int(cfg["loop"]["rounds"]) * int(cfg["loop"]["n_new"])
 
-    # 老师冻结、探针固定 ⇒ CKA 的老师侧 Gram 全流程只算一次，沿调用链传下去。
-    teacher_prep = probe_teacher_gram(teacher, world.probe)
+    # 老师冻结、探针固定 ⇒ 老师侧前向 / 单位化 / CKA Gram 全流程只算一次。
+    teacher_prep = teacher_probe_prep(teacher, world.probe)
 
     # ---- 第 0 轮的拟合只依赖 `(seed, spec, 初始课程)`，与 `mode` 无关。
     #      主表与对照表共用同一份结果，否则同一份训练会被重复跑 3 次 ——
@@ -376,7 +376,7 @@ def hidden_ablation(
                 "label": "Hidden 蒸馏（随机投影消融）"}
     base = signals_of(teacher, world, world.examples)
     if teacher_prep is None:
-        teacher_prep = probe_teacher_gram(teacher, world.probe)
+        teacher_prep = teacher_probe_prep(teacher, world.probe)
     out: dict[str, Any] = {}
     for tag, raw in (("hidden_relational", raw_rel), ("hidden_projected", raw_proj)):
         spec = compile_spec(raw)

@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from .curriculum import diagnose, difficulty_for, generate_hard_cases, pick_target, targeted_improvement
-from .metrics import measure_gap, per_region_accuracy, probe_teacher_gram
+from .metrics import measure_gap, per_region_accuracy, teacher_probe_prep
 from .model import MLP
 from .rng import Rng, digest_of
 from .schema import (
@@ -122,7 +122,7 @@ def run_loop(
     # 老师冻结、探针固定 ⇒ CKA 的教学侧 Gram 在整条闭环里不变，算一次即可
     # （不传则退回 `measure_gap` 逐调用重算，结果逐位相同）。
     if teacher_prep is None:
-        teacher_prep = probe_teacher_gram(teacher, world.probe)
+        teacher_prep = teacher_probe_prep(teacher, world.probe)
 
     # ---- 初始课程
     dataset: list[TeacherSignal] = signals_of(teacher, world, world.examples)

@@ -100,18 +100,27 @@ def _fro(mat: Sequence[Sequence[float]]) -> float:
     return math.sqrt(math.fsum(map(mul, flat, chain.from_iterable(mat))))
 
 
-def probe_teacher_gram(teacher: Any, probe: Sequence[Any]) -> tuple[list[list[float]], float]:
-    """老师侧 CKA 的**只算一次**部分：中心化 Gram + 它的 Frobenius 范数。
+#: `teacher_probe_prep` 的返回值：逐探针的 (单位化隐藏, logits)、老师侧 Gram、它的范数。
+TeacherPrep = tuple[
+    Sequence[tuple[Sequence[float], Sequence[float]]],
+    Sequence[Sequence[float]],
+    float,
+]
+
+
+def teacher_probe_prep(teacher: Any, probe: Sequence[Any]) -> TeacherPrep:
+    """老师侧**只算一次**的全部预处理：探针前向、单位化隐藏、CKA 的 Gram。
 
     老师是冻结的、探针集是固定的，于是同一份探针上每一名学生都要重算的
-    `gy`/`ny` 其实不变。`run_pipeline` 算一次后沿调用链传下去，能省掉
-    几十次 O(n²·m_t) 的重复计算。
+    老师前向、`_unit(h_t)`、`gy`/`ny` 其实都不变。`run_pipeline` 算一次后沿
+    调用链传下去，省掉几十次重复计算与 O(n²·m_t) 的 Gram。
     """
-    ys = [teacher.forward(e.x)[0] for e in probe]
-    if len(ys) < 2:
-        return [], 0.0
-    gy = _symmetric_gram(_center(ys))
-    return gy, _fro(gy)
+    outs = [teacher.forward(e.x) for e in probe]
+    rows = [(_unit(h), z) for h, z in outs]
+    if len(outs) < 2:
+        return rows, [], 0.0
+    gy = _symmetric_gram(_center([h for h, _ in outs]))
+    return rows, gy, _fro(gy)
 
 
 def _cka_from_gram(
@@ -159,7 +168,7 @@ def measure_gap(
     world: World,
     probe: Sequence[Example],
     proj: Sequence[Sequence[float]] | None = None,
-    teacher_prep: tuple[Sequence[Sequence[float]], float] | None = None,
+    teacher_prep: TeacherPrep | None = None,
 ) -> StudentResult:
     """在**固定的探针集**上量 Gap。探针集与课程无关 —— 否则「Gap 下降」可能只是题变了。
 
@@ -169,9 +178,10 @@ def measure_gap(
     早先这里把 `proj` 写成必填，于是 output / logit 两个 spec 根本跑不起来 ——
     而那正是「三层对比」表里的两行。
 
-    `teacher_prep` 是 `probe_teacher_gram(teacher, probe)` 的结果。老师冻结、
+    `teacher_prep` 是 `teacher_probe_prep(teacher, probe)` 的结果。老师冻结、
     探针固定，这部分在几十次 `measure_gap` 之间完全相同；调用方算一次传进来，
-    省掉重复的 O(n²·m_t) Gram 计算。不传则退回逐调用重算，结果逐位相同。
+    连老师前向、单位化、O(n²·m_t) 的 Gram 一起省掉。不传则退回逐调用重算，
+    结果逐位相同。
     """
     hs: list[list[float]] = []
     hts: list[list[float]] = []
@@ -183,23 +193,35 @@ def measure_gap(
     s_truth = 0
     gap_hits = 0
 
+    prep_rows = teacher_prep[0] if teacher_prep is not None else None
+
     if proj is None:
         from .distill import projection_matrix
 
-        ht0 = teacher.forward(probe[0].x)[0]
-        hs0 = student.forward(probe[0].x)[0]
+        # 学生宽度直接取 `d_hid`，不必为拿维度多跑一次前向。
+        d_t = (
+            len(prep_rows[0][0])
+            if prep_rows is not None
+            else len(teacher.forward(probe[0].x)[0])
+        )
         proj = projection_matrix(
-            len(hs0), len(ht0),
+            student.d_hid, d_t,
             rng=Rng(digest_of({"kind": "probe_proj", "spec": spec_id})),
         )
 
     d_to = len(proj)
 
-    for e in probe:
-        ht, zt = teacher.forward(e.x)
-        hs_i, zs = student.forward(e.x)
+    for idx, e in enumerate(probe):
+        if prep_rows is not None:
+            # 老师侧的输出与单位化隐藏已在 `teacher_probe_prep` 里算好
+            ut, zt = prep_rows[idx]
+            hs_i, zs = student.forward(e.x)
+        else:
+            ht, zt = teacher.forward(e.x)
+            hs_i, zs = student.forward(e.x)
+            hts.append(ht)
+            ut = _unit(ht)
         hs.append(hs_i)
-        hts.append(ht)
 
         t_pred = _argmax(zt)
         s_pred = _argmax(zs)
@@ -218,7 +240,6 @@ def measure_gap(
         kl_sum += kl
 
         us = _unit(hs_i)
-        ut = _unit(ht)
         diff = [math.sumprod(proj[j], us) - ut[j] for j in range(d_to)]
         rows.append(
             ProbeRow(
@@ -234,7 +255,7 @@ def measure_gap(
 
     n = len(probe)
     cka_val = (
-        _cka_from_gram(hs, teacher_prep[0], teacher_prep[1])
+        _cka_from_gram(hs, teacher_prep[1], teacher_prep[2])
         if teacher_prep is not None
         else cka(hs, hts)
     )
