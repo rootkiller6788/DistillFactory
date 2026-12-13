@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from .benchmark import ceiling_table, mode_table, signal_table
+from .metrics import region_gap
 
 __all__ = ["evaluate_expectations"]
 
@@ -90,11 +91,12 @@ def evaluate_expectations(
     # 逐 region 的末轮学生准确率（用主表三层各自的结果）
     per_region = result.diagnostics["per_region_final"]
     clean = {sid: per_region[f"{sid}/failure"].get("clean", 0.0) for sid in by_id}
-    region_gaps = {}
-    for sid, loop in ((s, result.loop_of(s, "failure")) for s in by_id):
-        from .metrics import region_gap
-
-        region_gaps[sid] = region_gap(loop.final_result, _world_of(result))
+    # World shim 只构造一次：`region_gap` 只读 `world.regions` 的 id 列表。
+    world_shim = _world_of(result)
+    region_gaps = {
+        sid: region_gap(loop.final_result, world_shim)
+        for sid, loop in ((s, result.loop_of(s, "failure")) for s in by_id)
+    }
     hardest = max(
         result.world_check["per_region"],
         key=lambda k: -result.world_check["per_region"][k]["teacher_acc"],
