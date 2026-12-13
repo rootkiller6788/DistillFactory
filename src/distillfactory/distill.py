@@ -56,7 +56,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from operator import mul
+from operator import mul, sub
 from typing import Any, Mapping, Sequence
 
 from .model import MLP, log_softmax
@@ -234,9 +234,9 @@ def compute_loss(
             zs = [v / T for v in logits[i]]
             lp, pt = _log_softmax_and_probs(zt)
             lq, ps = _log_softmax_and_probs(zs)
-            tot += math.fsum(
-                math.exp(a) * (a - b) for a, b in zip(lp, lq)
-            )
+            # map 链在 C 层迭代：先并行算 exp(lp) 与 (lp−lq)，再逐项相乘。
+            # 乘积集合与 fsum 的精确求和都不变，逐位相同。
+            tot += math.fsum(map(mul, map(math.exp, lp), map(sub, lp, lq)))
             dlogits[i] = [(a - b) * T for a, b in zip(ps, pt)]
         parts["soft_kl"] = T * T * tot / n
 
