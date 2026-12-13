@@ -83,7 +83,8 @@ class LossOut:
 
     total: float
     parts: Mapping[str, float]
-    dlogits: list[list[float]]
+    #: 每个分支都会逐条填满；声明成 Sequence 是因为初始化时是空元组。
+    dlogits: list[Sequence[float]]
     #: 无 hidden 项时是同一份不可变零行的 n 个引用（见 `compute_loss`）。
     dhidden: list[Sequence[float]]
 
@@ -212,7 +213,9 @@ def compute_loss(
     has_hidden = "relational" in kinds or "projected" in kinds
 
     parts: dict[str, float] = {}
-    dlogits = [[0.0] * d_out for _ in range(n)]
+    # 每一种 loss 都必然含 hard_ce 或 soft_kl（见 `loss_kinds_of`），两条分支
+    # 都会逐条填满 dlogits —— 先分配 n 个空元组即可，不必先写 n×d_out 个 0.0。
+    dlogits: list[Sequence[float]] = [()] * n
     # 没有 hidden 项时，整批 hidden 梯度恒为 0：所有样本共享**同一个不可变零行**。
     # 早先每个 batch 都分配 n×d_hid 个 0.0，最后再逐项乘 weight_hidden·n
     # （此时恒为 0）—— 对 output / logit 两层这两步都是纯浪费。
