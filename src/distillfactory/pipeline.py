@@ -202,12 +202,16 @@ def run_pipeline(
     world: Any = None,
     teacher: Any = None,
     traces: Mapping[str, Any] | None = None,
+    proj: Any = None,
 ) -> PipelineResult:
     """端到端跑一遍。**所有结论都在这里产生，`report.py` 只负责排版。**
 
     `world` / `teacher` 可以由外部传进来复用 —— 它们只依赖 `(seed, shape)`，
     造两次不但浪费时间，还会**掩盖「有人偷偷改了世界」这类 bug**
     （两次造出来一样，就没人会去问它该不该一样）。
+
+    `proj` 同理：`build_products` 还要用它跑消融，与其各造一份（同种子同结果
+    但没人能保证不会分叉），不如造一次传进来。
     """
     t0 = time.time()
 
@@ -228,11 +232,12 @@ def run_pipeline(
     check = world_check(world, teacher, cfg)
 
     specs = {l["id"]: compile_spec(l) for l in cfg["levels"]}
-    proj = projection_matrix(
-        int(cfg["world"]["student_hidden"]),
-        int(cfg["world"]["teacher_hidden"]),
-        rng=Rng(digest_of({"kind": "proj", "seed": cfg["seed"]})),
-    )
+    if proj is None:
+        proj = projection_matrix(
+            int(cfg["world"]["student_hidden"]),
+            int(cfg["world"]["teacher_hidden"]),
+            rng=Rng(digest_of({"kind": "proj", "seed": cfg["seed"]})),
+        )
     prio = {k: float(v) for k, v in cfg["loop"]["priority"].items()}
     n_final = int(cfg["world"]["n_init"]) + int(cfg["loop"]["rounds"]) * int(cfg["loop"]["n_new"])
 
@@ -515,12 +520,13 @@ def build_products(
 
     world = build_world(cfg)
     teacher, traces = build_teacher(world, cfg)
-    result = run_pipeline(cfg, verbose=verbose, world=world, teacher=teacher, traces=traces)
-    specs = {l["id"]: compile_spec(l) for l in cfg["levels"]}
+    # 投影只造一次：`run_pipeline` 与 hidden 消融共用同一个对象。
     proj = projection_matrix(
         int(cfg["world"]["student_hidden"]), int(cfg["world"]["teacher_hidden"]),
         rng=Rng(digest_of({"kind": "proj", "seed": cfg["seed"]})),
     )
+    result = run_pipeline(cfg, verbose=verbose, world=world, teacher=teacher,
+                          traces=traces, proj=proj)
     ablations = hidden_ablation(cfg=cfg, world=world, teacher=teacher, proj=proj)
     # 把消融的**初始化指纹**挂进诊断：`acceptance.ablation_shares_one_init`
     # 要断言两条路真的从同一份初始化出发（见 `train_student` 的 `init_key`）。
