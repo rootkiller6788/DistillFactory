@@ -62,9 +62,16 @@ def diagnose(
     asp = float(loop["kl_aspiration"])
     per = per_region_accuracy(result, world)
 
+    # 单遍分组：每个 region 都扫一遍整份探针是 O(R·P)，P=300 时很浪费。
+    grouped: dict[str, list[Any]] = {r.id: [] for r in world.regions}
+    for p in result.probe:
+        cell = grouped.get(p.region)
+        if cell is not None:
+            cell.append(p)
+
     rows: list[DiagnosisRow] = []
     for r in world.regions:
-        cells = [p for p in result.probe if p.region == r.id]
+        cells = grouped[r.id]
         n = len(cells)
         n_reject = sum(1 for p in cells if not p.student_correct)
         n_weak = sum(1 for p in cells if p.student_correct and p.teacher_kl_student > asp)
