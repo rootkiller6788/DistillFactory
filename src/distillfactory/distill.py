@@ -152,7 +152,9 @@ def _log_softmax_and_probs(z: Sequence[float]) -> tuple[list[float], list[float]
 
 
 def _row_norm(v: Sequence[float]) -> float:
-    return math.sqrt(math.fsum(x * x for x in v))
+    # `map(mul, v, v)` 与 `x*x for x in v` 是同一组乘积；fsum 精确求和，
+    # 所以逐位相同，但迭代在 C 层完成。
+    return math.sqrt(math.fsum(map(mul, v, v)))
 
 
 def _unit(v: Sequence[float]) -> tuple[list[float], float]:
@@ -183,7 +185,7 @@ def _through_norm(u: Sequence[float], du: Sequence[float], n: float) -> list[flo
     `u = h/‖h‖` ⇒ `∂h = (∂u − u·(u·∂u)) / ‖h‖`。第二项不能省 ——
     省掉它，梯度会把 `h` 沿着自身方向越推越长，而损失**照样在降**（因为方向已经无关）。
     """
-    proj = math.fsum(u[i] * du[i] for i in range(len(u)))
+    proj = math.fsum(map(mul, u, du))
     return [(du[i] - u[i] * proj) / n for i in range(len(u))]
 
 
