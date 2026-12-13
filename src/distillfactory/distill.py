@@ -84,7 +84,8 @@ class LossOut:
     total: float
     parts: Mapping[str, float]
     dlogits: list[list[float]]
-    dhidden: list[list[float]]
+    #: 无 hidden 项时是同一份不可变零行的 n 个引用（见 `compute_loss`）。
+    dhidden: list[Sequence[float]]
 
     @property
     def share(self) -> dict[str, float]:
@@ -207,11 +208,19 @@ def compute_loss(
     d_hid = len(hs[0])
     d_out = len(logits[0])
 
+    kinds = loss_kinds_of(spec)
+    has_hidden = "relational" in kinds or "projected" in kinds
+
     parts: dict[str, float] = {}
     dlogits = [[0.0] * d_out for _ in range(n)]
-    dhidden = [[0.0] * d_hid for _ in range(n)]
-
-    kinds = loss_kinds_of(spec)
+    # 没有 hidden 项时，整批 hidden 梯度恒为 0：所有样本共享**同一个不可变零行**。
+    # 早先每个 batch 都分配 n×d_hid 个 0.0，最后再逐项乘 weight_hidden·n
+    # （此时恒为 0）—— 对 output / logit 两层这两步都是纯浪费。
+    dhidden: list[Sequence[float]] = (
+        [[0.0] * d_hid for _ in range(n)]
+        if has_hidden
+        else [(0.0,) * d_hid] * n
+    )
     T = spec.temperature
 
     # ---- 硬标签交叉熵（output 层）
@@ -325,9 +334,12 @@ def compute_loss(
             total += spec.weight_hidden * v
         else:
             total += v
-    for i in range(n):
-        for k in range(d_hid):
-            dhidden[i][k] *= spec.weight_hidden * n
+    if has_hidden:
+        factor = spec.weight_hidden * n
+        for i in range(n):
+            row = dhidden[i]
+            for k in range(d_hid):
+                row[k] *= factor
     return LossOut(total=total, parts=parts, dlogits=dlogits, dhidden=dhidden)
 
 
