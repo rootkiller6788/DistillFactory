@@ -280,10 +280,19 @@ def measure_gap(
 def per_region_accuracy(
     result: StudentResult, world: World
 ) -> dict[str, dict[str, float]]:
-    """按 region 拆开。诊断、归因、报告三处都要用同一个函数 —— 口径只能有一份。"""
+    """按 region 拆开。诊断、归因、报告三处都要用同一个函数 —— 口径只能有一份。
+
+    先单遍分组再逐 region 统计：结果与「每个 region 扫一遍探针」完全相同
+    （组内顺序不变，fsum 精确求和），但少扫 `len(regions) − 1` 遍。
+    """
+    grouped: dict[str, list[ProbeRow]] = {r.id: [] for r in world.regions}
+    for p in result.probe:
+        cell = grouped.get(p.region)
+        if cell is not None:
+            cell.append(p)
     out: dict[str, dict[str, float]] = {}
     for r in world.regions:
-        rows = [p for p in result.probe if p.region == r.id]
+        rows = grouped[r.id]
         if not rows:
             out[r.id] = {"n": 0.0, "student_acc": 0.0, "teacher_acc": 0.0, "kl": 0.0}
             continue
