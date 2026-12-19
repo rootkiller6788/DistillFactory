@@ -22,13 +22,10 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .acceptance import run_acceptance
 from .config import load_config
 from .emit import dump_json
-from .expectations import evaluate_expectations, summarize
 from .lineage import check_lineage
 from .pipeline import (
-    OUT_FILES,
     build_products,
     dump_default_config,
     read_products,
@@ -457,11 +454,11 @@ def cmd_acceptance(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     cfg = load_config(str(_cfg_path(args)))
     with _quiet_prose():
-        products, result, live = build_products(cfg)
-        acc = run_acceptance(cfg, result, world=live["world"], teacher=live["teacher"],
-                             products={k: "" for k in OUT_FILES})
-        exp = summarize(evaluate_expectations(result, cfg["expectations"],
-                                              live["ablations"], cfg["acceptance"]))
+        products, _result, _live = build_products(cfg)
+    # `build_products` 已经把 acceptance / expectations 跑过并放进产物里；
+    # 早先这里又各重算了一遍（同一份 result、同一份 ablations），纯属重复。
+    acc = products["acceptance.json"]
+    exp = products["expectations.json"]
     if args.json:
         _emit_json({
             "n_gates": acc["n_gates"], "n_cases": acc["n_cases"],
