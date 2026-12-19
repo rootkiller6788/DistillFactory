@@ -89,6 +89,9 @@ def train_student(
     n = len(signals)
     if n == 0:
         raise ValueError("训练集为空 —— 没有信号可学")
+    # 数据集在一次 fit 里不变：batch 大小与每个信号的 x 都提到循环外。
+    k_batch = min(budget.batch, n)
+    signal_xs = [s.x for s in signals]
     records: list[StepRecord] = []
     max_norm = 0.0
     clip_hits = 0
@@ -96,12 +99,12 @@ def train_student(
     for step in range(budget.steps):
         # 每个 step 抽一个 batch。用 fork 出来的子源，保证「同一轮同一 step」可复现。
         step_rng = rng.fork("train", key, round_index, step)
-        idx = step_rng.sample_indices(n, min(budget.batch, n))
+        idx = step_rng.sample_indices(n, k_batch)
         batch = [signals[i] for i in idx]
 
         # **一次前向，两处用**：`compute_loss` 要 logits，`batch_grads_into` 要 hidden。
         # 分开算会让每一步多做一次全量前向（实测这一步吃掉整个训练 40% 的时间）。
-        xs = [s.x for s in batch]
+        xs = [signal_xs[i] for i in idx]
         hs, logits = model.forward_batch(xs)
         out: LossOut = compute_loss(spec, batch, hs, logits, proj=proj)
 
