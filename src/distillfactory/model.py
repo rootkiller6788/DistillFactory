@@ -252,7 +252,7 @@ class MLP:
             aW2[j] = [a + dj * hk for a, hk in zip(aW2[j], h)]
             ab2[j] += dj
 
-    def accumulate_batch_into(
+    def batch_grads_into(
         self,
         xs: Sequence[Sequence[float]],
         hs: Sequence[Sequence[float]],
@@ -260,7 +260,7 @@ class MLP:
         dhidden: Sequence[Sequence[float]],
         acc: "GradBuffers",
     ) -> None:
-        """把**整个 batch** 的梯度累加进 `acc`（`accumulate_into` 的批量版）。
+        """用**整个 batch** 的梯度**覆盖** `acc`（不是累加）。
 
         ## 为什么按列做
 
@@ -273,9 +273,12 @@ class MLP:
         的梯度：每个元素只做一次 C 层内积，**不分配中间列表**。实测同一个 batch
         的梯度累加快约 1.6 倍。
 
+        这里每个分量都直接**写入**而不是 `+=`：调用方（`train_student`）每步
+        都要一份全新的梯度，覆盖写让它连 `acc.zero()` 都省了。保留
+        `accumulate_into` 供有限差分等需要「单样本、累加对照」的调用点使用。
+
         求和顺序与逐样本累加不同（`sumprod` 用扩展精度累积），所以这是数值等价、
         不是逐位等价；确定性不受影响 —— 同样的输入仍然得到逐位相同的输出。
-        保留 `accumulate_into` 供有限差分等需要「单样本、可对照」的调用点使用。
         """
         n = len(xs)
         d_hid = self.d_hid
@@ -301,14 +304,14 @@ class MLP:
             row = aW1[i]
             dcol = dzcols[i]
             for j in range(self.d_in):
-                row[j] += math.sumprod(dcol, xcols[j])
-            ab1[i] += math.fsum(dcol)
+                row[j] = math.sumprod(dcol, xcols[j])
+            ab1[i] = math.fsum(dcol)
         for j in range(d_out):
             row = aW2[j]
             dcol = dcols[j]
             for k in range(d_hid):
-                row[k] += math.sumprod(dcol, hcols[k])
-            ab2[j] += math.fsum(dcol)
+                row[k] = math.sumprod(dcol, hcols[k])
+            ab2[j] = math.fsum(dcol)
 
     # ---- 参数工具
 
