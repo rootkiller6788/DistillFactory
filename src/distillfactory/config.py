@@ -333,6 +333,9 @@ def deep_merge(base: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, An
     for k, v in over.items():
         if k in out and isinstance(out[k], Mapping) and isinstance(v, Mapping):
             out[k] = deep_merge(out[k], v)
+        elif isinstance(v, (str, int, float, bool, type(None))):
+            # 不可变标量不需要 deepcopy（配置里绝大多数叶子是标量）。
+            out[k] = v
         else:
             out[k] = copy.deepcopy(v)
     return out
