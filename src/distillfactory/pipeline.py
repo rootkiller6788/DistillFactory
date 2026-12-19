@@ -24,14 +24,24 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import time
-from typing import Any, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping, Sequence
 
-from .config import protocol_digest, version_digest
+from .acceptance import run_acceptance
+from .benchmark import ceiling_table, mode_table, signal_table, summary_of
+from .config import DEFAULTS, protocol_digest, version_digest
 from .distill import compile_spec, projection_matrix
+from .emit import csv_text, dump_json, write_outputs
+from .expectations import evaluate_expectations, summarize
+from .lineage import build_lineage, check_lineage, to_dot
 from .loop import budget_of, matched_floor, oracle_floor, run_loop
 from .metrics import measure_gap, per_region_accuracy, teacher_probe_prep, weighted_gap
+from .report import render_markdown
 from .rng import Rng, digest_of
 from .schema import (
     BenchmarkResult,
@@ -42,6 +52,7 @@ from .schema import (
     StudentResult,
 )
 from .train import train_student
+from .visualize import render_html
 from .world import (
     build_teacher,
     build_world,
@@ -437,8 +448,6 @@ OUT_FILES: tuple[str, ...] = (
 
 
 def _csv_rounds(loops: Sequence[LoopResult]) -> str:
-    from .emit import csv_text
-
     head = ["spec", "mode", "round", "target", "difficulty", "n_added", "n_dataset",
             "gap_before", "gap_after", "gap_reduction", "delta_target_acc",
             "delta_other_acc", "attributable"]
@@ -454,8 +463,6 @@ def _csv_rounds(loops: Sequence[LoopResult]) -> str:
 
 
 def _csv_diagnosis(loops: Sequence[LoopResult]) -> str:
-    from .emit import csv_text
-
     head = ["spec", "mode", "round", "rank", "region", "n_probe", "n_reject", "n_weak",
             "priority", "score", "student_acc", "teacher_acc", "chosen"]
     rows = []
@@ -471,8 +478,6 @@ def _csv_diagnosis(loops: Sequence[LoopResult]) -> str:
 
 
 def _csv_probe(loops: Sequence[LoopResult]) -> str:
-    from .emit import csv_text
-
     head = ["spec", "mode", "example_id", "region", "y", "teacher_correct",
             "student_correct", "kl", "hidden_distance"]
     rows = []
@@ -485,8 +490,6 @@ def _csv_probe(loops: Sequence[LoopResult]) -> str:
 
 
 def _csv_methods(rows: Sequence[Any]) -> str:
-    from .emit import csv_text
-
     head = ["spec", "label", "signal", "loss", "mode", "n_rounds", "gap_initial",
             "gap_final", "gap_floor", "reduction", "reduction_share", "kl_gap_final",
             "hid_gap_final", "student_vs_truth", "teacher_vs_truth", "n_attributable",
@@ -499,8 +502,6 @@ def _csv_methods(rows: Sequence[Any]) -> str:
 
 
 def _csv_marginal(marginal: Sequence[Any]) -> str:
-    from .emit import csv_text
-
     head = ["region", "label", "gap_delta", "own_acc_delta", "other_acc_delta",
             "n_added", "note"]
     return csv_text(head, [[m.region, m.label, m.gap_delta, m.own_acc_delta,
@@ -514,16 +515,6 @@ def build_products(
 
     `live` 里是 `acceptance` 需要但产物里装不下的活对象（世界、老师、投影）。
     """
-    from datetime import datetime, timezone
-
-    from .acceptance import run_acceptance
-    from .benchmark import ceiling_table, mode_table, signal_table, summary_of
-    from .emit import csv_text, dump_json
-    from .expectations import evaluate_expectations, summarize
-    from .lineage import build_lineage, check_lineage, to_dot
-    from .report import render_markdown
-    from .visualize import render_html
-
     world = build_world(cfg)
     teacher, traces = build_teacher(world, cfg)
     # 投影只造一次：`run_pipeline` 与 hidden 消融共用同一个对象。
@@ -635,8 +626,6 @@ OUT_FILES_PROBE: dict[str, str] = {k: "" for k in OUT_FILES}
 
 
 def write_products(out_dir: Any, products: Mapping[str, Any]) -> list[str]:
-    from .emit import write_outputs
-
     return write_outputs(out_dir, products)
 
 
@@ -649,9 +638,6 @@ def read_products(
     `report.html`。为 `None` 时读全部 `OUT_FILES`（`visualize` 与完整加载）。
     传入的名字按 `OUT_FILES` 的顺序取，未知名字忽略。
     """
-    import json
-    from pathlib import Path
-
     wanted = OUT_FILES if names is None else tuple(n for n in OUT_FILES if n in set(names))
     root = Path(out_dir)
     out: dict[str, Any] = {}
@@ -674,12 +660,6 @@ def dump_default_config(path: Any) -> str:
     单独成一条命令是刻意的：`levels` / `regions` 是**列表**，深合并时整体替换。
     改了 `DEFAULTS` 忘了落盘，跑出来的仍是磁盘上的旧列表，而且**不报任何错**。
     """
-    import os
-    from pathlib import Path
-
-    from .config import DEFAULTS
-    from .emit import dump_json
-
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(dump_json(DEFAULTS), encoding="utf-8", newline="\n")
