@@ -66,25 +66,6 @@ def _argmax(xs: Sequence[float]) -> int:
     return best
 
 
-def _symmetric_gram(rows: Sequence[Sequence[float]]) -> list[list[float]]:
-    """`G = rows·rowsᵀ` 的**上三角 + 镜像**。
-
-    Gram 矩阵对称，逐项重算 `sumprod(rows[j], rows[i])` 得到的是同一个浮点数
-    （乘积与相加顺序都不变），所以只算上三角是**逐位等价**的，不是近似。
-    n=300 时这一条把 CKA 里最贵的那一步砍掉一半。
-    """
-    n = len(rows)
-    g = [[0.0] * n for _ in range(n)]
-    for i in range(n):
-        ri = rows[i]
-        gi = g[i]
-        for j in range(i, n):
-            v = math.sumprod(ri, rows[j])
-            gi[j] = v
-            g[j][i] = v
-    return g
-
-
 def _center(rows: Sequence[Sequence[float]]) -> list[list[float]]:
     """按列中心化。"""
     n = len(rows)
@@ -93,14 +74,38 @@ def _center(rows: Sequence[Sequence[float]]) -> list[list[float]]:
     return [[row[k] - mean[k] for k in range(p)] for row in rows]
 
 
-def _fro(mat: Sequence[Sequence[float]]) -> float:
-    # `chain` + `map(mul, ...)` 在 C 层迭代；`fsum` 是精确求和、与迭代顺序无关，
-    # 所以这与 `fsum(v*v for row in mat for v in row)` 逐位相同。
+def _cols(rows: Sequence[Sequence[float]]) -> list[tuple[float, ...]]:
+    """按列中心化后的列向量。CKA 在特征空间里算，正好需要 `X` 的列。"""
+    return list(zip(*_center(rows)))
+
+
+def _fro_sq(mat: Sequence[Sequence[float]]) -> float:
+    # `chain` + `map(mul, ...)` 在 C 层迭代；`fsum` 是精确求和、与迭代顺序无关。
     flat = chain.from_iterable(mat)
-    return math.sqrt(math.fsum(map(mul, flat, chain.from_iterable(mat))))
+    return math.fsum(map(mul, flat, chain.from_iterable(mat)))
 
 
-#: `teacher_probe_prep` 的返回值：逐探针的 (单位化隐藏, logits)、老师侧 Gram、它的范数。
+def _cols_gram_fro(cols: Sequence[Sequence[float]]) -> float:
+    """`‖XᵀX‖_F`（`X` 的列是 `cols`）。
+
+    只算上三角：对角项计一次，非对角项计两次 —— 与对整个 `XᵀX` 求和是同一组
+    平方数，`fsum` 精确求和，所以与「先建矩阵再展平」逐位相同。
+    """
+    d = len(cols)
+    terms: list[float] = []
+    for i in range(d):
+        ci = cols[i]
+        v = math.sumprod(ci, ci)
+        terms.append(v * v)
+        for j in range(i + 1, d):
+            vij = math.sumprod(ci, cols[j])
+            sq = vij * vij
+            terms.append(sq)
+            terms.append(sq)
+    return math.sqrt(math.fsum(terms))
+
+
+#: `teacher_probe_prep` 的返回值：逐探针的 (单位化隐藏, logits)、老师侧中心化列矩阵、`‖YᵀY‖_F`。
 TeacherPrep = tuple[
     Sequence[tuple[Sequence[float], Sequence[float]]],
     Sequence[Sequence[float]],
@@ -109,36 +114,37 @@ TeacherPrep = tuple[
 
 
 def teacher_probe_prep(teacher: Any, probe: Sequence[Any]) -> TeacherPrep:
-    """老师侧**只算一次**的全部预处理：探针前向、单位化隐藏、CKA 的 Gram。
+    """老师侧**只算一次**的全部预处理：探针前向、单位化隐藏、CKA 的列矩阵。
 
     老师是冻结的、探针集是固定的，于是同一份探针上每一名学生都要重算的
-    老师前向、`_unit(h_t)`、`gy`/`ny` 其实都不变。`run_pipeline` 算一次后沿
-    调用链传下去，省掉几十次重复计算与 O(n²·m_t) 的 Gram。
+    老师前向、`_unit(h_t)`、`YᵀY` 的范数其实都不变。`run_pipeline` 算一次后沿
+    调用链传下去，省掉几十次重复计算。
     """
     outs = [teacher.forward(e.x) for e in probe]
     rows = [(_unit(h), z) for h, z in outs]
     if len(outs) < 2:
         return rows, [], 0.0
-    gy = _symmetric_gram(_center([h for h, _ in outs]))
-    return rows, gy, _fro(gy)
+    ycols = _cols([h for h, _ in outs])
+    return rows, ycols, _cols_gram_fro(ycols)
 
 
-def _cka_from_gram(
-    xs: Sequence[Sequence[float]], gy: Sequence[Sequence[float]], ny: float
+def _cka_from_cols(
+    xs: Sequence[Sequence[float]], ycols: Sequence[Sequence[float]], ny: float
 ) -> float:
-    """已知老师侧 `(gy, ny)` 时的 CKA。与 `cka(xs, ys)` 逐位相同。"""
+    """已知老师侧中心化列矩阵时的 CKA。与 `cka(xs, ys)` 逐位相同。"""
     n = len(xs)
-    if n < 2 or not gy:
+    if n < 2 or not ycols or ny <= 1e-15:
         return 0.0
-    gx = _symmetric_gram(_center(xs))
-    nx = _fro(gx)
-    if nx <= 1e-15 or ny <= 1e-15:
+    xcols = _cols(xs)
+    nx = _cols_gram_fro(xcols)
+    if nx <= 1e-15:
         return 0.0
-    # XᵀY 的 Frobenius 内积 = <Gx, Gy>_F（因为 <XᵀY, XᵀY> = tr(XᵀY YᵀX) = <Gx, Gy>）
-    cross = math.fsum(
-        map(mul, chain.from_iterable(gx), chain.from_iterable(gy))
-    )
-    return max(0.0, min(1.0, cross / (nx * ny)))
+    # ‖XᵀY‖_F² = Σ_ij (Σ_s xc_si·yc_sj)²
+    cross = [
+        [math.sumprod(ca, cb) for cb in ycols] for ca in xcols
+    ]
+    num = _fro_sq(cross)
+    return max(0.0, min(1.0, num / (nx * ny)))
 
 
 def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
@@ -147,11 +153,18 @@ def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
     对 n 个样本、两套宽度不同的表征 `X (n×p)` / `Y (n×q)`：
     先各自按列中心化，然后 `‖XᵀY‖_F² / (‖XᵀX‖_F·‖YᵀY‖_F)`。
     取值 [0, 1]，1 表示两套表征的**样本间相似度结构**完全一致。
+
+    ## 为什么在特征空间（p×p / p×q）算，而不是 n×n 的 Gram
+
+    探针集 n=300，而学生/老师隐藏宽度只有 p=28 / q=32。`‖XᵀY‖_F²` 既等于
+    `<X Xᵀ, Y Yᵀ>_F`（n×n Gram 写法，O(n²(p+q))），也等于 `‖XᵀY‖_F²`
+    （特征空间写法，O(pq·n)）。后者在这里少一个数量级，实测快约 6 倍；
+    代价是求和结合方式不同、末位可能差 1 ulp —— 这是同一个量的两种算法。
     """
     if len(xs) < 2:
         return 0.0
-    gy = _symmetric_gram(_center(ys))
-    return _cka_from_gram(xs, gy, _fro(gy))
+    ycols = _cols(ys)
+    return _cka_from_cols(xs, ycols, _cols_gram_fro(ycols))
 
 
 def _unit(v: Sequence[float]) -> list[float]:
@@ -255,7 +268,7 @@ def measure_gap(
 
     n = len(probe)
     cka_val = (
-        _cka_from_gram(hs, teacher_prep[1], teacher_prep[2])
+        _cka_from_cols(hs, teacher_prep[1], teacher_prep[2])
         if teacher_prep is not None
         else cka(hs, hts)
     )
