@@ -95,6 +95,7 @@ def run_loop(
     floor: Any = None,
     initial_result: StudentResult | None = None,
     teacher_prep: Any = None,
+    base_signals: Sequence[TeacherSignal] | None = None,
 ) -> LoopResult:
     """跑一条闭环（或对照组）。`mode` 决定「补哪里」，`spec` 决定「学什么」。
 
@@ -124,8 +125,11 @@ def run_loop(
     if teacher_prep is None:
         teacher_prep = teacher_probe_prep(teacher, world.probe)
 
-    # ---- 初始课程
-    dataset: list[TeacherSignal] = signals_of(teacher, world, world.examples)
+    # ---- 初始课程：所有闭环共用同一份初始信号（数据集不可变，后续是 `+` 生成新列表）
+    dataset: list[TeacherSignal] = (
+        list(base_signals) if base_signals is not None
+        else signals_of(teacher, world, world.examples)
+    )
     if initial_result is None:
         model, _ = _fit(
             cfg=cfg, world=world, spec=spec, signals=dataset, round_index=0, proj=proj

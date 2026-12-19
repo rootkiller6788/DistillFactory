@@ -123,6 +123,7 @@ def marginal_value_table(
     spec: Any,
     proj: Any,
     teacher_prep: Any = None,
+    base_signals: Any = None,
 ) -> tuple[MarginalRow, ...]:
     """**每个 region 的边际价值**：从同一份初始课程出发，只补 `n_new` 道某族的题。
 
@@ -130,7 +131,10 @@ def marginal_value_table(
     闭环要的是「补哪里最值钱」—— 两个量，实测里它们不一致（见 `MarginalRow`）。
     """
     ridx = region_indices(world)
-    base = signals_of(teacher, world, world.examples)
+    base = (
+        list(base_signals) if base_signals is not None
+        else signals_of(teacher, world, world.examples)
+    )
     r0, _ = _fit(cfg=cfg, world=world, teacher=teacher, spec=spec,
                  signals=base, proj=proj, round_index=-10, teacher_prep=teacher_prep)
     acc0 = per_region_accuracy(r0, world)
@@ -290,6 +294,7 @@ def run_pipeline(
             proj=proj if use_proj else None,
             tag="active", floor=floor_results[sid],
             initial_result=initial_of(spec, use_proj), teacher_prep=teacher_prep,
+            base_signals=base_signals,
         )
         loops.append(res)
         log(f"main {sid}/failure gap {res.gap_initial.acc_gap:.4f} -> {res.gap_final.acc_gap:.4f} "
@@ -305,14 +310,15 @@ def run_pipeline(
             res = run_loop(cfg=cfg, world=world, teacher=teacher, spec=spec, mode=mode,
                            proj=None, tag="static", floor=floor_results[spec.id],
                            initial_result=initial_of(spec, False),
-                           teacher_prep=teacher_prep)
+                           teacher_prep=teacher_prep, base_signals=base_signals)
             loops.append(res)
             log(f"ctrl {spec.id}/{mode} gap {res.gap_initial.acc_gap:.4f} -> "
                 f"{res.gap_final.acc_gap:.4f} share={res.reduction_share:.3f}")
 
     marginal = marginal_value_table(cfg=cfg, world=world, teacher=teacher,
                                     spec=specs[MARGINAL_LEVEL], proj=None,
-                                    teacher_prep=teacher_prep)
+                                    teacher_prep=teacher_prep,
+                                    base_signals=base_signals)
     log("marginal: " + " ".join(f"{m.region}={m.gap_delta:+.4f}" for m in marginal))
 
     rows = tuple(_method_row(r, specs[r.spec_id], world, prio) for r in loops)
