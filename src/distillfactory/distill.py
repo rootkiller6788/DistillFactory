@@ -156,11 +156,12 @@ def _gram(us: Sequence[Sequence[float]]) -> list[list[float]]:
     （`sumprod(us[j], us[i])` 与镜像位置的原式是同一个浮点数），省掉一半内积。"""
     n = len(us)
     g = [[0.0] * n for _ in range(n)]
+    sumprod = math.sumprod
     for i in range(n):
         ui = us[i]
         gi = g[i]
         for j in range(i, n):
-            v = math.sumprod(ui, us[j])
+            v = sumprod(ui, us[j])
             gi[j] = v
             g[j][i] = v
     return g
