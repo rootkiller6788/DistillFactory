@@ -85,12 +85,13 @@ def _cols_gram_fro(cols: Sequence[Sequence[float]]) -> float:
     """
     d = len(cols)
     terms: list[float] = []
+    sumprod = math.sumprod
     for i in range(d):
         ci = cols[i]
-        v = math.sumprod(ci, ci)
+        v = sumprod(ci, ci)
         terms.append(v * v)
         for j in range(i + 1, d):
-            vij = math.sumprod(ci, cols[j])
+            vij = sumprod(ci, cols[j])
             sq = vij * vij
             terms.append(sq)
             terms.append(sq)
@@ -132,8 +133,9 @@ def _cka_from_cols(
     if nx <= 1e-15:
         return 0.0
     # ‖XᵀY‖_F² = Σ_ij (Σ_s xc_si·yc_sj)²
+    sumprod = math.sumprod
     cross = [
-        [math.sumprod(ca, cb) for cb in ycols] for ca in xcols
+        [sumprod(ca, cb) for cb in ycols] for ca in xcols
     ]
     num = _fro_sq(cross)
     return max(0.0, min(1.0, num / (nx * ny)))
