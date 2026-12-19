@@ -189,7 +189,6 @@ def measure_gap(
     连老师前向、单位化、O(n²·m_t) 的 Gram 一起省掉。不传则退回逐调用重算，
     结果逐位相同。
     """
-    hs: list[list[float]] = []
     hts: list[list[float]] = []
     rows: list[ProbeRow] = []
     kl_sum = 0.0
@@ -200,6 +199,10 @@ def measure_gap(
     gap_hits = 0
 
     prep_rows = teacher_prep[0] if teacher_prep is not None else None
+
+    # 学生侧在探针上的前向一次算完：省掉逐探针的 forward 分派与 append，
+    # 得到的 `hs` 正好直接交给 CKA。
+    hs, zs_all = student.forward_batch([e.x for e in probe])
 
     if proj is None:
         from .distill import projection_matrix
@@ -221,13 +224,12 @@ def measure_gap(
         if prep_rows is not None:
             # 老师侧的输出与单位化隐藏已在 `teacher_probe_prep` 里算好
             ut, zt = prep_rows[idx]
-            hs_i, zs = student.forward(e.x)
         else:
             ht, zt = teacher.forward(e.x)
-            hs_i, zs = student.forward(e.x)
             hts.append(ht)
             ut = _unit(ht)
-        hs.append(hs_i)
+        hs_i = hs[idx]
+        zs = zs_all[idx]
 
         t_pred = argmax(zt)
         s_pred = argmax(zs)
