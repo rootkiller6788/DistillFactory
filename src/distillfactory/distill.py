@@ -174,7 +174,7 @@ def _through_norm(u: Sequence[float], du: Sequence[float], n: float) -> list[flo
     省掉它，梯度会把 `h` 沿着自身方向越推越长，而损失**照样在降**（因为方向已经无关）。
     """
     proj = math.fsum(map(mul, u, du))
-    return [(du[i] - u[i] * proj) / n for i in range(len(u))]
+    return [(d - ui * proj) / n for d, ui in zip(du, u)]
 
 
 # ------------------------------------------------------------------ 主入口
