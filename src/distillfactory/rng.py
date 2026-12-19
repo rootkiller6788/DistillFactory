@@ -212,13 +212,17 @@ class Rng:
             return self.shuffled(list(range(n)))
         swapped: dict[int, int] = {}
         out: list[int] = []
+        # 每步都抽一个 batch：方法查找与 append 取成立即值。
+        rnd = self._r.random
+        get = swapped.get
+        append = out.append
         for i in range(k):
-            j = i + int(self._r.random() * (n - i))
-            vi = swapped.get(i, i)
-            vj = swapped.get(j, j)
+            j = i + int(rnd() * (n - i))
+            vi = get(i, i)
+            vj = get(j, j)
             swapped[i] = vj
             swapped[j] = vi
-            out.append(vj)  # 交换**后**的 a[i]；写成 vi 会退化成 [0..k-1]
+            append(vj)  # 交换**后**的 a[i]；写成 vi 会退化成 [0..k-1]
         return out
 
     def bootstrap(self, seq: Sequence[Any], k: int) -> list[Any]:
