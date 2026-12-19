@@ -123,26 +123,30 @@ def train_student(
         # 参数指针取成局部名：下面每个元素一次，`model.W1[r][k]` 的双层下标
         # 解析会重复三遍（读、读、写）。行指针只解析一次，运算顺序完全不变。
         W1, W2 = model.W1, model.W2
-        for r in range(model.d_hid):
+        G1, G2 = acc.W1, acc.W2
+        b1, b2 = model.b1, model.b2
+        gb1, gb2 = acc.b1, acc.b2
+        d_in, d_hid, d_out = model.d_in, model.d_hid, model.d_out
+        for r in range(d_hid):
             row_v = vel_w1[r]
-            row_g = acc.W1[r]
+            row_g = G1[r]
             row_w = W1[r]
-            for k in range(model.d_in):
+            for k in range(d_in):
                 v = mu * row_v[k] - lr * (row_g[k] + wd * row_w[k])
                 row_v[k] = v
                 row_w[k] += v
-            vel_b1[r] = mu * vel_b1[r] - lr * acc.b1[r]
-            model.b1[r] += vel_b1[r]
-        for r in range(model.d_out):
+            vel_b1[r] = mu * vel_b1[r] - lr * gb1[r]
+            b1[r] += vel_b1[r]
+        for r in range(d_out):
             row_v = vel_w2[r]
-            row_g = acc.W2[r]
+            row_g = G2[r]
             row_w = W2[r]
-            for k in range(model.d_hid):
+            for k in range(d_hid):
                 v = mu * row_v[k] - lr * (row_g[k] + wd * row_w[k])
                 row_v[k] = v
                 row_w[k] += v
-            vel_b2[r] = mu * vel_b2[r] - lr * acc.b2[r]
-            model.b2[r] += vel_b2[r]
+            vel_b2[r] = mu * vel_b2[r] - lr * gb2[r]
+            b2[r] += vel_b2[r]
 
         if step % max(1, budget.steps // 20) == 0 or step == budget.steps - 1:
             records.append(
