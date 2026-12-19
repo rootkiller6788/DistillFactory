@@ -137,8 +137,10 @@ def _cfg_path(args: argparse.Namespace) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
-def _load(args: argparse.Namespace) -> dict[str, Any]:
-    return read_products(_out_dir(args))
+def _load(
+    args: argparse.Namespace, names: Sequence[str] | None = None
+) -> dict[str, Any]:
+    return read_products(_out_dir(args), names)
 
 
 # ------------------------------------------------------------------ 写命令
@@ -214,7 +216,8 @@ def _methods_table(rows: Sequence[Mapping[str, Any]]) -> str:
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("version.json", "benchmark.json", "acceptance.json",
+                            "expectations.json"))
     b = products["benchmark.json"]
     v = products["version.json"]
     acc = products["acceptance.json"]
@@ -256,7 +259,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
 
 
 def cmd_methods(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("methods.json",))
     rows = products["methods.json"]
     if args.json:
         _emit_json(rows)
@@ -268,7 +271,7 @@ def cmd_methods(args: argparse.Namespace) -> int:
 
 
 def cmd_rounds(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("loops.json",))
     loops = products["loops.json"]
     if args.json:
         _emit_json(loops)
@@ -302,7 +305,7 @@ def cmd_rounds(args: argparse.Namespace) -> int:
 
 
 def cmd_regions(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("world.json", "world_check.json", "diagnostics.json"))
     w = products["world.json"]
     wc = products["world_check.json"]
     diag = products["diagnostics.json"]
@@ -333,7 +336,7 @@ def cmd_regions(args: argparse.Namespace) -> int:
 
 
 def cmd_marginal(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("marginal.json",))
     marg = products["marginal.json"]
     if args.json:
         _emit_json(marg)
@@ -357,7 +360,7 @@ def cmd_marginal(args: argparse.Namespace) -> int:
 
 
 def cmd_levels(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("methods.json", "ablations.json"))
     abl = products["ablations.json"]
     methods = {r["spec_id"]: r for r in products["methods.json"] if r["mode"] == "failure"}
     if args.json:
@@ -394,7 +397,7 @@ def cmd_world(args: argparse.Namespace) -> int:
 
 
 def cmd_teacher(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("teacher.json", "world_check.json"))
     t = products["teacher.json"]
     wc = products["world_check.json"]
     if args.json:
@@ -414,7 +417,7 @@ def cmd_teacher(args: argparse.Namespace) -> int:
 
 
 def cmd_expectations(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("expectations.json",))
     exp = products["expectations.json"]
     if args.json:
         _emit_json(exp)
@@ -481,7 +484,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_lineage(args: argparse.Namespace) -> int:
-    products = _load(args)
+    products = _load(args, ("lineage.json",))
     lin = products["lineage.json"]
     chk = check_lineage(lin)
     if args.json:

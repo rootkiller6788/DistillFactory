@@ -632,14 +632,22 @@ def write_products(out_dir: Any, products: Mapping[str, Any]) -> list[str]:
     return write_outputs(out_dir, products)
 
 
-def read_products(out_dir: Any) -> dict[str, Any]:
-    """从 `out/` 重建。**只读，绝不重跑流水线。**"""
+def read_products(
+    out_dir: Any, names: Sequence[str] | None = None
+) -> dict[str, Any]:
+    """从 `out/` 重建。**只读，绝不重跑流水线。**
+
+    `names` 只给读命令用：`summary` 不需要解析 1MB 的 `probe.csv` 或
+    `report.html`。为 `None` 时读全部 `OUT_FILES`（`visualize` 与完整加载）。
+    传入的名字按 `OUT_FILES` 的顺序取，未知名字忽略。
+    """
     import json
     from pathlib import Path
 
+    wanted = OUT_FILES if names is None else tuple(n for n in OUT_FILES if n in set(names))
     root = Path(out_dir)
     out: dict[str, Any] = {}
-    for name in OUT_FILES:
+    for name in wanted:
         p = root / name
         if not p.exists():
             continue
