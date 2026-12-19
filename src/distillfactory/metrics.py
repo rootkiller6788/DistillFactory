@@ -44,7 +44,7 @@ from itertools import chain
 from operator import itemgetter, mul
 from typing import Any, Mapping, Sequence
 
-from .model import MLP, log_softmax
+from .model import MLP, argmax, log_softmax
 from .rng import Rng, digest_of
 from .schema import Example, GapMetrics, ProbeRow, StudentResult, World
 
@@ -56,14 +56,6 @@ __all__ = [
     "region_gap",
     "weighted_gap",
 ]
-
-
-def _argmax(xs: Sequence[float]) -> int:
-    best = 0
-    for i in range(1, len(xs)):
-        if xs[i] > xs[best]:
-            best = i
-    return best
 
 
 def _center(rows: Sequence[Sequence[float]]) -> list[list[float]]:
@@ -237,8 +229,8 @@ def measure_gap(
             ut = _unit(ht)
         hs.append(hs_i)
 
-        t_pred = _argmax(zt)
-        s_pred = _argmax(zs)
+        t_pred = argmax(zt)
+        s_pred = argmax(zs)
         t_ok = t_pred == e.y
         s_ok = s_pred == e.y
         t_acc += int(t_ok)

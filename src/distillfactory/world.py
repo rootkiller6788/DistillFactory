@@ -29,7 +29,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from .model import MLP
+from .model import MLP, argmax
 from .rng import Rng, digest_of
 from .schema import Example, Region, TeacherSignal, World
 from .train import train_student
@@ -143,14 +143,6 @@ def build_prototypes(
     return tuple(out)
 
 
-def _argmax(xs: Sequence[float]) -> int:
-    best = 0
-    for i in range(1, len(xs)):
-        if xs[i] > xs[best]:
-            best = i
-    return best
-
-
 def generate_examples(
     *,
     region: Region,
@@ -218,7 +210,7 @@ def generate_examples(
             move = (1.0 - eff_margin) * t
             x = [x[j] - move * d[j] for j in range(dim)]
 
-        y = _argmax([math.sumprod(p, x) for p in prototypes])
+        y = argmax([math.sumprod(p, x) for p in prototypes])
 
         if region.distractor > 0.0:
             w = prototypes[(y + 1) % n_classes]
@@ -431,7 +423,7 @@ def signals_of(teacher: Teacher, world: World, examples: Sequence[Example]) -> l
     out: list[TeacherSignal] = []
     for e in examples:
         h, z = teacher.forward(e.x)
-        pred = _argmax(z)
+        pred = argmax(z)
         out.append(
             TeacherSignal(
                 example_id=e.id,

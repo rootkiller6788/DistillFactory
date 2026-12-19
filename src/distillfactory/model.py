@@ -29,6 +29,7 @@ __all__ = [
     "MLP",
     "GradBuffers",
     "softmax",
+    "argmax",
     "log_softmax",
     "log_softmax_and_probs",
     "cross_entropy_from_logits",
@@ -116,6 +117,18 @@ def log_softmax_and_probs(
     return [v - m - log_s for v in z], [v / s for v in ex]
 
 
+def argmax(xs: Sequence[float]) -> int:
+    """最大值下标（并列取最小下标，与 `>` 比较的语义一致）。
+
+    预测、世界生成、探针评估三处原先各写了一份同样的循环 —— 这是唯一一份。
+    """
+    best = 0
+    for i in range(1, len(xs)):
+        if xs[i] > xs[best]:
+            best = i
+    return best
+
+
 def cross_entropy_from_logits(logits: Sequence[float], target: int) -> float:
     ls = log_softmax(logits)
     return -ls[target]
@@ -196,11 +209,7 @@ class MLP:
 
     def predict(self, x: Sequence[float]) -> int:
         _, z = self.forward(x)
-        best = 0
-        for i in range(1, len(z)):
-            if z[i] > z[best]:
-                best = i
-        return best
+        return argmax(z)
 
     # ---- 反向：给定 dL/dlogits 与 dL/dhidden，**累加进**预分配的梯度缓冲
 
