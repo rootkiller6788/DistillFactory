@@ -294,8 +294,11 @@ class MLP:
         不是逐位等价；确定性不受影响 —— 同样的输入仍然得到逐位相同的输出。
         """
         n = len(xs)
+        d_in = self.d_in
         d_hid = self.d_hid
         d_out = self.d_out
+        sumprod = math.sumprod
+        fsum = math.fsum
 
         # dh = dhidden + W2ᵀ·dlogits；dz = dh·(1 − h²)
         w2t = list(zip(*self.W2))
@@ -303,7 +306,7 @@ class MLP:
         for b in range(n):
             dl = dlogits[b]
             dh = dhidden[b]
-            dhb = [dh[k] + math.sumprod(w2t[k], dl) for k in range(d_hid)]
+            dhb = [dh[k] + sumprod(w2t[k], dl) for k in range(d_hid)]
             hb = hs[b]
             dz.append([dhb[k] * (1.0 - hb[k] * hb[k]) for k in range(d_hid)])
 
@@ -316,15 +319,15 @@ class MLP:
         for i in range(d_hid):
             row = aW1[i]
             dcol = dzcols[i]
-            for j in range(self.d_in):
-                row[j] = math.sumprod(dcol, xcols[j]) * scale
-            ab1[i] = math.fsum(dcol) * scale
+            for j in range(d_in):
+                row[j] = sumprod(dcol, xcols[j]) * scale
+            ab1[i] = fsum(dcol) * scale
         for j in range(d_out):
             row = aW2[j]
             dcol = dcols[j]
             for k in range(d_hid):
-                row[k] = math.sumprod(dcol, hcols[k]) * scale
-            ab2[j] = math.fsum(dcol) * scale
+                row[k] = sumprod(dcol, hcols[k]) * scale
+            ab2[j] = fsum(dcol) * scale
 
     # ---- 参数工具
 
