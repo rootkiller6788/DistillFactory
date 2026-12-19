@@ -39,7 +39,6 @@ def render_markdown(products: Mapping[str, Any]) -> str:
     acc = products["acceptance.json"]
     w = products["world.json"]
     wc = products["world_check.json"]
-    floors = products["floors.json"]
     marg = products["marginal.json"]
     abl = products["ablations.json"]
     lin = products["lineage.json"]

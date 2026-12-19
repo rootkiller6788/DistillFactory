@@ -193,7 +193,6 @@ def compute_loss(
     if n == 0:
         raise ValueError("空 batch 没有损失可言")
     d_hid = len(hs[0])
-    d_out = len(logits[0])
 
     kinds = loss_kinds_of(spec)
     has_hidden = "relational" in kinds or "projected" in kinds

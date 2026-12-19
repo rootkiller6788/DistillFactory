@@ -444,7 +444,6 @@ def _adversarial_cases(
 
     # ---- ① 诊断必须对「老师的信息」完全盲
     if result.loops and result.loops[0].rounds:
-        rd = result.loops[0].rounds[0]
         src = result.loops[0].initial_result
         rows_a = diagnose(src, world, cfg, round_index=1)
 

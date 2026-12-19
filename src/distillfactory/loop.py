@@ -143,15 +143,12 @@ def run_loop(
         current = initial_result
     first_result = current
     gap_initial = current.gap
-    n_dataset_initial = len(dataset)
 
     target_counts: dict[str, int] = {r.id: 0 for r in world.regions}
     rounds: list[RoundRecord] = []
-    n_weak_before: list[int] = []
 
     for r in range(1, n_rounds + 1):
         rows = diagnose(current, world, cfg, round_index=r)
-        n_weak_before.append(sum(d.n_weak for d in rows))
         target = pick_target(rows, mode=mode, round_index=r - 1, rng=ctrl_rng)
         diff = difficulty_for(target_counts[target], cfg)
         target_counts[target] += 1

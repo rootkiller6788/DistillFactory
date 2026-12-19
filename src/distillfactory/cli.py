@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 import unicodedata
@@ -71,8 +72,6 @@ class _quiet_prose:
     """
 
     def __enter__(self) -> "_quiet_prose":
-        import io
-
         self._saved = sys.stdout
         sys.stdout = io.StringIO()
         return self
@@ -434,12 +433,11 @@ def cmd_expectations(args: argparse.Namespace) -> int:
 def cmd_acceptance(args: argparse.Namespace) -> int:
     cfg = load_config(str(_cfg_path(args)))
     with _quiet_prose():
-        products, _result, live = build_products(cfg)
+        products, _result, _live = build_products(cfg)
     acc = products["acceptance.json"]
     if args.json:
         _emit_json(acc)
         return 0 if acc["n_failed"] == 0 else 1
-    del live
     print(f"门槛 {acc['n_gates']} 条：")
     for g in acc["gates"]:
         print(f"  [{'通过' if g['ok'] else '失败'}] {g['id']:34s} {g['detail']}")
