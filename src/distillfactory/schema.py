@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, Mapping, Sequence
 
+from .model import log_softmax_and_probs
+
 __all__ = [
     "REGION_FIELDS",
     "SIGNAL_KINDS",
@@ -221,6 +223,28 @@ class TeacherSignal:
         if n <= 1e-12:
             return tuple(self.hidden)
         return tuple(v / n for v in self.hidden)
+
+    def soft_targets(
+        self, temperature: float
+    ) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        """带温度的 `(log_softmax(z/T), softmax(z/T))`，**每个 signal 只算一次**。
+
+        `soft_kl` 每一步都要老师的这套软标签，而同一批 signal 在整轮训练里
+        被反复采样。缓存挂在实例的 `__dict__` 上（frozen dataclass 的
+        `__setattr__` 不走，与 `cached_property` 同一手法），按温度分别缓存。
+        数值与每步现算逐位相同。
+        """
+        cache = self.__dict__.get("_soft_targets")
+        if cache is None:
+            cache = {}
+            self.__dict__["_soft_targets"] = cache
+        hit = cache.get(temperature)
+        if hit is None:
+            scaled = [v / temperature for v in self.logits]
+            lp, pt = log_softmax_and_probs(scaled)
+            hit = (tuple(lp), tuple(pt))
+            cache[temperature] = hit
+        return hit
 
     def to_dict(self) -> dict[str, Any]:
         return {

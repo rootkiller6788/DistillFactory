@@ -30,6 +30,7 @@ __all__ = [
     "GradBuffers",
     "softmax",
     "log_softmax",
+    "log_softmax_and_probs",
     "cross_entropy_from_logits",
     "kl_from_logits",
 ]
@@ -96,6 +97,23 @@ def log_softmax(z: Sequence[float]) -> list[float]:
     m = max(z)
     s = math.log(math.fsum(math.exp(v - m) for v in z))
     return [v - m - s for v in z]
+
+
+def log_softmax_and_probs(
+    z: Sequence[float],
+) -> tuple[list[float], list[float]]:
+    """一次 max / exp / fsum 同时给出 `log_softmax(z)` 与 `softmax(z)`。
+
+    `soft_kl` 既要 log 概率（算 KL）又要概率（算 ∂/∂logits）。分开调
+    `log_softmax` 与 `softmax` 会把 max、exp 列表、fsum 各做两遍。
+    这里的两次输出与两个原函数**逐位相同**：二者用的是同一个 `max(z)` 与
+    同一个 `fsum(exp(v−m))`，只是一个取 `v−m−log(s)`、一个取 `e/s`。
+    """
+    m = max(z)
+    ex = [math.exp(v - m) for v in z]
+    s = math.fsum(ex)
+    log_s = math.log(s)
+    return [v - m - log_s for v in z], [v / s for v in ex]
 
 
 def cross_entropy_from_logits(logits: Sequence[float], target: int) -> float:
