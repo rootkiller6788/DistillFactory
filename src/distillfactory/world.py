@@ -192,31 +192,45 @@ def generate_examples(
     indicator = [isc if j == region_index else 0.0 for j in range(n_regions)]
     out: list[Example] = []
 
+    # 局部名与循环不变量：同一个 region 的 n 个样本共享同一套原型。
+    normal = rng.normal
+    sample = rng.sample
+    sumprod = math.sumprod
+    dim_list = list(range(dim))
+    class_range = range(n_classes)
+    proto_norms = [math.sqrt(math.fsum(v * v for v in p)) for p in prototypes]
+    # (c1, c2) → (d, dd)：方向由 c1−c2 决定；候选对最多 n_classes² 个。
+    pair_cache: dict[tuple[int, int], tuple[list[float], float]] = {}
+
     for i in range(n):
-        x = [rng.normal(0.0, 1.0) for _ in range(dim)]
+        x = [normal(0.0, 1.0) for _ in range(dim)]
         if k_keep < dim:
-            keep = set(rng.sample(list(range(dim)), k_keep))
+            keep = set(sample(dim_list, k_keep))
             x = [v if j in keep else 0.0 for j, v in enumerate(x)]
         if eff_noise > 0.0:
-            x = [v + eff_noise * rng.normal(0.0, 1.0) for v in x]
+            x = [v + eff_noise * normal(0.0, 1.0) for v in x]
 
-        scores = [math.sumprod(p, x) for p in prototypes]
-        order = sorted(range(n_classes), key=lambda c: -scores[c])
+        scores = [sumprod(p, x) for p in prototypes]
+        order = sorted(class_range, key=lambda c: -scores[c])
         c1, c2 = order[0], order[1]
-        d = [prototypes[c1][j] - prototypes[c2][j] for j in range(dim)]
-        dd = math.sumprod(d, d)
+        pair = pair_cache.get((c1, c2))
+        if pair is None:
+            d = [a - b for a, b in zip(prototypes[c1], prototypes[c2])]
+            pair = (d, sumprod(d, d))
+            pair_cache[(c1, c2)] = pair
+        d, dd = pair
         if dd > 1e-12:
             t = (scores[c1] - scores[c2]) / dd
             move = (1.0 - eff_margin) * t
-            x = [x[j] - move * d[j] for j in range(dim)]
+            x = [a - move * b for a, b in zip(x, d)]
 
-        y = argmax([math.sumprod(p, x) for p in prototypes])
+        y = argmax([sumprod(p, x) for p in prototypes])
 
         if region.distractor > 0.0:
             w = prototypes[(y + 1) % n_classes]
-            wn = math.sqrt(math.fsum(v * v for v in w))
+            wn = proto_norms[(y + 1) % n_classes]
             pull = region.distractor * 0.35 / max(wn, 1e-12)
-            x = [x[j] + pull * w[j] for j in range(dim)]
+            x = [a + pull * b for a, b in zip(x, w)]
 
         out.append(
             Example(
