@@ -105,10 +105,9 @@ def train_student(
         hs, logits = model.forward_batch(xs)
         out: LossOut = compute_loss(spec, batch, hs, logits, proj=proj)
 
-        # ---- 梯度：整批按列算，直接覆盖缓冲，连 `zero()` 都省了
+        # ---- 梯度：整批按列算，直接覆盖缓冲并乘 1/m（batch loss 取平均，绝不取和）
         m = float(len(batch))
-        model.batch_grads_into(xs, hs, out.dlogits, out.dhidden, acc)
-        acc.scale(1.0 / m)  # batch loss 取平均，绝不取和（见模块文档第 1 条）
+        model.batch_grads_into(xs, hs, out.dlogits, out.dhidden, acc, scale=1.0 / m)
 
         norm = clip_buffers(acc, budget.grad_clip)
         max_norm = max(max_norm, norm)
