@@ -261,13 +261,12 @@ def compute_loss(
         # `gs` / `gt` 都是 Gram 矩阵（对称），因此 `e` 也对称，
         # `e[i][j] + e[j][i]` 恒等于 `2.0 * e[i][j]` —— IEEE 下 x+x 与 2·x
         # 都是精确运算，这不是近似。于是 (E + Eᵀ)u 退化成 2·E·u：
-        # 先按列转置 `us`，每行只做 d_hid 次 C 层的 `sumprod`，
-        # 而不是 n·d_hid 次 Python 层生成器求和。`fsum` 精确且与顺序无关，
-        # 乘积集合与原式完全相同，所以结果逐位相同。
+        # 先按列转置 `us`，每行只做 d_hid 次 C 层的 `sumprod`（与之前的
+        # `fsum(map(mul, ...))` 数值等价，求和结合方式不同，末位可差 1 ulp）。
         us_t = list(zip(*us))
         for i in range(n):
             row = [2.0 * e[i][j] for j in range(n)]
-            du = [math.fsum(map(mul, row, us_t[k])) for k in range(d_hid)]
+            du = [math.sumprod(row, us_t[k]) for k in range(d_hid)]
             dhidden[i] = _through_norm(us[i], du, ns[i])
 
     # ---- 固定随机投影匹配（消融）
