@@ -548,7 +548,22 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _ensure_utf8_stdout() -> None:
+    """重定向（管道 / 文件 / subprocess）时把 stdout 切到 UTF-8。
+
+    Windows 上重定向后 Python 会回落到 locale 编码（如 cp936），产物里的
+    `⇒`、中文会让 `--json` 直接抛 UnicodeEncodeError，`| jq` 也读到坏字节。
+    交互式控制台本身就是 UTF-8（PEP 528），不受影响；被替换成 StringIO 等
+    不支持 reconfigure 的对象时静默跳过。
+    """
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _ensure_utf8_stdout()
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))
