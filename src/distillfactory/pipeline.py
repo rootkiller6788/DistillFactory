@@ -541,7 +541,10 @@ def build_products(
     products["expectations.json"] = {k: v for k, v in exp.items() if k != "items"}
     products["expectations.json"]["items"] = exp["items"]
 
-    acc = run_acceptance(cfg, result, world=world, teacher=teacher, products=OUT_FILES_PROBE)
+    # 血缘图只构造一次：验收要检查它，产物里也要写它。
+    lin = build_lineage(cfg, result)
+    acc = run_acceptance(cfg, result, world=world, teacher=teacher,
+                         products=OUT_FILES_PROBE, lineage=lin)
     products["acceptance.json"] = acc
 
     products["world.json"] = {
@@ -590,7 +593,6 @@ def build_products(
         "summary": summary_of([r.to_dict() for r in result.benchmark.rows]),
     }
     products["diagnostics.json"] = result.diagnostics
-    lin = build_lineage(cfg, result)
     products["lineage.json"] = lin
     products["lineage.dot"] = to_dot(lin)
 

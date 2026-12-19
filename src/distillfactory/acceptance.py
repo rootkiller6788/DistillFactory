@@ -106,6 +106,7 @@ def run_acceptance(
     world: Any = None,
     teacher: Any = None,
     products: Mapping[str, Any] | None = None,
+    lineage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """跑全部门槛与对抗用例。**不写盘。**"""
     acc_cfg = cfg["acceptance"]
@@ -386,7 +387,8 @@ def run_acceptance(
     if result is not None:
         from .lineage import build_lineage, check_lineage
 
-        lin = build_lineage(cfg, result)
+        # 调用方（build_products）可能已经算好血缘图，直接复用。
+        lin = lineage if lineage is not None else build_lineage(cfg, result)
         lc = check_lineage(lin)
         gates.append(
             _gate(
