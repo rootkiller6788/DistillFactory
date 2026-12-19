@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import math
 from itertools import chain
-from operator import mul
+from operator import itemgetter, mul
 from typing import Any, Mapping, Sequence
 
 from .model import MLP, log_softmax
@@ -67,10 +67,10 @@ def _argmax(xs: Sequence[float]) -> int:
 
 
 def _center(rows: Sequence[Sequence[float]]) -> list[list[float]]:
-    """按列中心化。"""
+    """按列中心化。用 `itemgetter` 取列：map 在 C 层迭代，fsum 精确求和。"""
     n = len(rows)
     p = len(rows[0])
-    mean = [math.fsum(row[k] for row in rows) / n for k in range(p)]
+    mean = [math.fsum(map(itemgetter(k), rows)) / n for k in range(p)]
     return [[row[k] - mean[k] for k in range(p)] for row in rows]
 
 
@@ -168,7 +168,8 @@ def cka(xs: Sequence[Sequence[float]], ys: Sequence[Sequence[float]]) -> float:
 
 
 def _unit(v: Sequence[float]) -> list[float]:
-    n = math.sqrt(math.fsum(x * x for x in v))
+    # 与 distill._row_norm 同一手法：同一组乘积 + 精确求和，逐位相同。
+    n = math.sqrt(math.fsum(map(mul, v, v)))
     return list(v) if n <= 1e-12 else [x / n for x in v]
 
 
