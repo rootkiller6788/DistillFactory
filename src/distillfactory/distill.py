@@ -249,23 +249,25 @@ def compute_loss(
         gs = _gram(us)
         gt = _gram(ut)
         scale = 1.0 / (n * n)
-        e = [[2.0 * scale * (gs[i][j] - gt[i][j]) for j in range(n)] for i in range(n)]
-        # 物化成列表再交给 fsum：fsum 不必逐项驱动生成器，n² 项时约快一成。
+        # 差值矩阵只算一次：平方和与梯度行都从它来（原先是 `e = 2·scale·(gs−gt)`
+        # 与 `(gs−gt)²` 各减一遍）。`diffs` 与原来的差完全同值；`4·scale·d`
+        # 与 `2·(2·scale·d)` 在 IEEE 下也是同一个舍入结果（乘 2 是精确的）。
+        diffs = [[gs[i][j] - gt[i][j] for j in range(n)] for i in range(n)]
+        # 物化成列表再交给 fsum：fsum 不必逐项驱动生成器。
         # 表达式保持 `**2` 而不是 `x*x` —— 大值时 libm 的 pow 与乘法可能差
-        # 1 ulp，这一行要的是逐位不变（见 `_gram` 的对称性同理）。
+        # 1 ulp，这一行要的是逐位不变。
         parts["relational"] = math.fsum(
-            [(gs[i][j] - gt[i][j]) ** 2 for i in range(n) for j in range(n)]
+            [d ** 2 for row in diffs for d in row]
         ) * scale
         # dL/du = (E + Eᵀ) u
         #
-        # `gs` / `gt` 都是 Gram 矩阵（对称），因此 `e` 也对称，
+        # `gs` / `gt` 都是 Gram 矩阵（对称），因此 `diffs` 也对称，
         # `e[i][j] + e[j][i]` 恒等于 `2.0 * e[i][j]` —— IEEE 下 x+x 与 2·x
         # 都是精确运算，这不是近似。于是 (E + Eᵀ)u 退化成 2·E·u：
-        # 先按列转置 `us`，每行只做 d_hid 次 C 层的 `sumprod`（与之前的
-        # `fsum(map(mul, ...))` 数值等价，求和结合方式不同，末位可差 1 ulp）。
+        # 先按列转置 `us`，每行只做 d_hid 次 C 层的 `sumprod`。
         us_t = list(zip(*us))
         for i in range(n):
-            row = [2.0 * e[i][j] for j in range(n)]
+            row = [4.0 * scale * d for d in diffs[i]]
             du = [math.sumprod(row, us_t[k]) for k in range(d_hid)]
             dhidden[i] = _through_norm(us[i], du, ns[i])
 
