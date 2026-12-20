@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import math
 from itertools import chain
-from operator import itemgetter, mul
+from operator import itemgetter, mul, sub
 from typing import Any, Mapping, Sequence
 
 from .model import MLP, argmax, log_softmax
@@ -221,6 +221,12 @@ def measure_gap(
         )
 
     d_to = len(proj)
+    # 逐探针循环里反复调用的 math 函数与 append 取成局部名。
+    fsum = math.fsum
+    exp = math.exp
+    sqrt = math.sqrt
+    sumprod = math.sumprod
+    append = rows.append
 
     for idx, e in enumerate(probe):
         if prep_rows is not None:
@@ -246,12 +252,12 @@ def measure_gap(
 
         lp = log_softmax(zt)
         lq = log_softmax(zs)
-        kl = math.fsum(math.exp(a) * (a - b) for a, b in zip(lp, lq))
+        kl = fsum(map(mul, map(exp, lp), map(sub, lp, lq)))
         kl_sum += kl
 
         us = _unit(hs_i)
-        diff = [math.sumprod(proj[j], us) - ut[j] for j in range(d_to)]
-        rows.append(
+        diff = [sumprod(proj[j], us) - ut[j] for j in range(d_to)]
+        append(
             ProbeRow(
                 example_id=e.id,
                 region=e.region,
@@ -259,7 +265,7 @@ def measure_gap(
                 teacher_correct=t_ok,
                 student_correct=s_ok,
                 teacher_kl_student=kl,
-                hidden_distance=math.sqrt(math.fsum(v * v for v in diff)),
+                hidden_distance=sqrt(fsum(map(mul, diff, diff))),
             )
         )
 
