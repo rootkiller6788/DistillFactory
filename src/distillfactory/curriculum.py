@@ -150,15 +150,17 @@ def generate_hard_cases(
     tag: str,
 ) -> list[Example]:
     """老师按需造题。**它只知道「在哪个 region 造多难的题」，不知道学生错在哪。**"""
-    region = next((r for r in world.regions if r.id == region_id), None)
-    if region is None:
-        raise ValueError(f"未知 region：{region_id}")
-
     from .world import generate_examples, region_indices
+
+    ridx = region_indices(world)  # 缓存在 World 上，O(1)
+    idx = ridx.get(region_id)
+    if idx is None:
+        raise ValueError(f"未知 region：{region_id}")
+    region = world.regions[idx]
 
     return generate_examples(
         region=region,
-        region_index=region_indices(world)[region_id],
+        region_index=idx,
         n_regions=len(world.regions),
         n=n,
         prototypes=world.protos(region_id),
