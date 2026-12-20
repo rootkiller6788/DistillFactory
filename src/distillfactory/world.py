@@ -374,7 +374,7 @@ def build_teacher(world: World, cfg: Mapping[str, Any]) -> tuple[Teacher, Any]:
     rng = Rng(digest_of({"kind": "teacher", "seed": cfg["seed"], "world": world.digest}))
     n = int(w["n_teacher_train"])
     per = max(1, n // len(world.regions))
-    ridx = {r.id: i for i, r in enumerate(world.regions)}
+    ridx = world.region_index
     spec = DistillSpec(
         id="teacher", label="老师自训", signal="output", loss="ce_hard",
         temperature=1.0, weight_hidden=0.0,
@@ -393,6 +393,10 @@ def build_teacher(world: World, cfg: Mapping[str, Any]) -> tuple[Teacher, Any]:
 
     experts: dict[str, MLP] = {}
     traces: dict[str, Any] = {}
+    # ce_hard 只看 output，不读 logits/hidden：所有老师训练信号共享同一份
+    # 不可变零 logits（原先每条样本都 tuple([0.0] * n_classes) 新建一次）。
+    zero_logits = (0.0,) * world.n_classes
+    make_signal = TeacherSignal
     for r in world.regions:
         pool = generate_examples(
             region=r,
@@ -407,9 +411,9 @@ def build_teacher(world: World, cfg: Mapping[str, Any]) -> tuple[Teacher, Any]:
         )
         # 专家用「真值标签」训练 —— 它是唯一看得见 y 的角色
         signals = [
-            TeacherSignal(
+            make_signal(
                 example_id=e.id, region=e.region, x=e.x, output=e.y,
-                logits=tuple([0.0] * world.n_classes), hidden=tuple(),
+                logits=zero_logits, hidden=(),
                 teacher_correct=True, y=e.y,
             )
             for e in pool
