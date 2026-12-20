@@ -437,12 +437,16 @@ def build_teacher(world: World, cfg: Mapping[str, Any]) -> tuple[Teacher, Any]:
 
 def signals_of(teacher: Teacher, world: World, examples: Sequence[Example]) -> list[TeacherSignal]:
     """把老师对一批题的信号抽出来。**这是学生唯一能看到的东西。**"""
+    forward = teacher.forward
+    amax = argmax
+    make = TeacherSignal
     out: list[TeacherSignal] = []
+    append = out.append
     for e in examples:
-        h, z = teacher.forward(e.x)
-        pred = argmax(z)
-        out.append(
-            TeacherSignal(
+        h, z = forward(e.x)
+        pred = amax(z)
+        append(
+            make(
                 example_id=e.id,
                 region=e.region,
                 x=e.x,
