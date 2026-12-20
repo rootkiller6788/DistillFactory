@@ -32,6 +32,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from functools import cached_property
+from operator import mul
 from typing import Any, Mapping, Sequence
 
 from .model import log_softmax_and_probs
@@ -224,7 +225,7 @@ class TeacherSignal:
         直接写实例的 `__dict__`，对 frozen dataclass 同样有效。数值与
         `_unit(s.hidden)[0]` 逐位相同。
         """
-        n = math.sqrt(math.fsum(v * v for v in self.hidden))
+        n = math.sqrt(math.fsum(map(mul, self.hidden, self.hidden)))
         if n <= 1e-12:
             return tuple(self.hidden)
         return tuple(v / n for v in self.hidden)
