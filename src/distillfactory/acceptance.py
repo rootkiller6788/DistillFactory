@@ -64,12 +64,13 @@ def _three_level_counterexamples(cfg: Mapping[str, Any]) -> list[tuple[str, str,
     做法是「改一个字段再校验」：把声明改坏，看 `validate_config` 认不认。
     这是「三层是契约」这句话唯一可执行的证据 —— 否则那 9 条规则只是注释。
     """
-    base = deep_merge(cfg, {})
+    # validate_config 只读配置；反例只需要替换被改的键（这里都是 levels），
+    # 不必为 9 条规则各 deepcopy 一遍整份配置。dict(cfg) 是浅拷贝，足够隔离顶层键。
+    base = dict(cfg)
     out: list[tuple[str, str, Any]] = []
 
     def bad(rule: str, claim: str, patch: dict[str, Any]) -> None:
-        c = deep_merge(base, patch)
-        out.append((rule, claim, c))
+        out.append((rule, claim, {**base, **patch}))
 
     levels = list(base["levels"])
     L = lambda i, **kw: [  # noqa: E731
