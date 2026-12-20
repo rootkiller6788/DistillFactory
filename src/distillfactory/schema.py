@@ -171,6 +171,11 @@ class World:
     def protos(self, region: str) -> tuple[tuple[float, ...], ...]:
         return self.prototypes[region]
 
+    @cached_property
+    def region_index(self) -> dict[str, int]:
+        """region id → 在 one-hot 里的下标。缓存：同一份世界会被多处反复查。"""
+        return {r.id: i for i, r in enumerate(self.regions)}
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "dim": self.dim,

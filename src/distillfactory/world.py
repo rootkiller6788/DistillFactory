@@ -50,8 +50,11 @@ __all__ = [
 def region_indices(world: World) -> dict[str, int]:
     """region id → 它在 one-hot 里的下标。**唯一的一份定义** —— 生成与消费两边必须一致，
     否则 one-hot 的位序会悄悄错位，而错位之后任务仍然是「可学的」，
-    只是学的东西与你以为的不一样。"""
-    return {r.id: i for i, r in enumerate(world.regions)}
+    只是学的东西与你以为的不一样。
+
+    定义落在 `World.region_index`（cached_property），这里只是取用 ——
+    同一个世界在 pipeline / 课程生成 / 下界里被查很多次，不必每次重建。"""
+    return world.region_index
 
 
 @dataclass
