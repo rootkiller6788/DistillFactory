@@ -23,7 +23,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from .rng import Rng
+from .rng import Rng, digest_of
 
 __all__ = [
     "MLP",
@@ -354,17 +354,14 @@ class MLP:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        from .rng import digest_of
-
+        params = self.params()
         return {
             "d_in": self.d_in,
             "d_hid": self.d_hid,
             "d_out": self.d_out,
-            "n_params": len(self.params()),
-            "digest": digest_of([round(v, 12) for v in self.params()], length=12),
+            "n_params": len(params),
+            "digest": digest_of([round(v, 12) for v in params], length=12),
         }
 
     def digest(self) -> str:
-        from .rng import digest_of
-
         return digest_of([round(v, 12) for v in self.params()], length=16)
