@@ -472,9 +472,15 @@ def world_check(world: World, teacher: Teacher, cfg: Mapping[str, Any]) -> dict[
     ③ `trap` 上「只看 x 的几何位置」的准确率低于 `clean`（陷阱真的在起作用）。
     """
     chance = 1.0 / world.n_classes
+    # 探针集单遍按 region 分组（原先每个 region 都扫一遍整份探针）；组内顺序不变。
+    grouped: dict[str, list[Any]] = {r.id: [] for r in world.regions}
+    for e in world.probe:
+        cell = grouped.get(e.region)
+        if cell is not None:
+            cell.append(e)
     per_region: dict[str, dict[str, float]] = {}
     for r in world.regions:
-        pool = [e for e in world.probe if e.region == r.id]
+        pool = grouped[r.id]
         sig = signals_of(teacher, world, pool)
         acc = (
             math.fsum(1.0 for s in sig if s.output == s.y) / len(sig) if sig else 0.0
