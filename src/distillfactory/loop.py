@@ -173,7 +173,7 @@ def run_loop(
             world=world, probe=world.probe, proj=proj, teacher_prep=teacher_prep,
         )
         d_t, d_o = targeted_improvement(current, nxt, world, target)
-        label = next(x.label for x in world.regions if x.id == target)
+        label = world.regions[world.region_index[target]].label
 
         rounds.append(
             RoundRecord(
