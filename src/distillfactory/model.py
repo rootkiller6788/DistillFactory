@@ -174,13 +174,14 @@ class MLP:
         """
         g1 = scale / math.sqrt(d_in)
         g2 = scale / math.sqrt(d_hid)
+        normal = rng.normal
         return MLP(
             d_in=d_in,
             d_hid=d_hid,
             d_out=d_out,
-            W1=[[rng.normal(0.0, g1) for _ in range(d_in)] for _ in range(d_hid)],
+            W1=[[normal(0.0, g1) for _ in range(d_in)] for _ in range(d_hid)],
             b1=[0.0] * d_hid,
-            W2=[[rng.normal(0.0, g2) for _ in range(d_hid)] for _ in range(d_out)],
+            W2=[[normal(0.0, g2) for _ in range(d_hid)] for _ in range(d_out)],
             b2=[0.0] * d_out,
         )
 
