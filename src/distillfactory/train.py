@@ -89,14 +89,27 @@ def train_student(
     n = len(signals)
     if n == 0:
         raise ValueError("训练集为空 —— 没有信号可学")
-    # 数据集在一次 fit 里不变：batch 大小与每个信号的 x 都提到循环外。
+    # 数据集与超参在一次 fit 里都不变：相关计算全部提到循环外。
     k_batch = min(budget.batch, n)
     signal_xs = [s.x for s in signals]
+    steps = budget.steps
+    grad_clip = budget.grad_clip
+    base_lr = budget.lr
+    warmup = budget.warmup
+    mu = budget.momentum
+    wd = budget.weight_decay
+    record_every = max(1, steps // 20)
+    # 参数指针在一次 fit 里不变（权重都是原地更新）：循环外取一次。
+    W1, W2 = model.W1, model.W2
+    G1, G2 = acc.W1, acc.W2
+    b1, b2 = model.b1, model.b2
+    gb1, gb2 = acc.b1, acc.b2
+    d_in, d_hid, d_out = model.d_in, model.d_hid, model.d_out
     records: list[StepRecord] = []
     max_norm = 0.0
     clip_hits = 0
 
-    for step in range(budget.steps):
+    for step in range(steps):
         # 每个 step 抽一个 batch。用 fork 出来的子源，保证「同一轮同一 step」可复现。
         step_rng = rng.fork("train", key, round_index, step)
         idx = step_rng.sample_indices(n, k_batch)
@@ -112,24 +125,15 @@ def train_student(
         m = float(len(batch))
         model.batch_grads_into(xs, hs, out.dlogits, out.dhidden, acc, scale=1.0 / m)
 
-        norm = clip_buffers(acc, budget.grad_clip)
+        norm = clip_buffers(acc, grad_clip)
         max_norm = max(max_norm, norm)
-        if budget.grad_clip > 0.0 and norm > budget.grad_clip:
+        if grad_clip > 0.0 and norm > grad_clip:
             clip_hits += 1
 
-        lr = budget.lr
-        if budget.warmup > 0 and step < budget.warmup:
-            lr *= (step + 1) / budget.warmup
-        mu = budget.momentum
-        wd = budget.weight_decay
+        lr = base_lr
+        if warmup > 0 and step < warmup:
+            lr *= (step + 1) / warmup
 
-        # 参数指针取成局部名：下面每个元素一次，`model.W1[r][k]` 的双层下标
-        # 解析会重复三遍（读、读、写）。行指针只解析一次，运算顺序完全不变。
-        W1, W2 = model.W1, model.W2
-        G1, G2 = acc.W1, acc.W2
-        b1, b2 = model.b1, model.b2
-        gb1, gb2 = acc.b1, acc.b2
-        d_in, d_hid, d_out = model.d_in, model.d_hid, model.d_out
         for r in range(d_hid):
             row_v = vel_w1[r]
             row_g = G1[r]
@@ -151,7 +155,7 @@ def train_student(
             vel_b2[r] = mu * vel_b2[r] - lr * gb2[r]
             b2[r] += vel_b2[r]
 
-        if step % max(1, budget.steps // 20) == 0 or step == budget.steps - 1:
+        if step % record_every == 0 or step == steps - 1:
             records.append(
                 StepRecord(
                     step=step,
